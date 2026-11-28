@@ -92,6 +92,28 @@ std::vector<std::byte> fast_song(int orders, bool pattern_loop = false) {
   return make_module(spec);
 }
 
+// 3 orders; the last row of order 2 jumps back to order 1 (B01), so the
+// module's restart position is 1:0, not 0:0.
+std::vector<std::byte> restart_song() {
+  ModuleSpec spec;
+  spec.title = "restart test";
+  spec.channels = 4;
+  ModSample square;
+  square.name = "square";
+  for (int i = 0; i < 64; ++i) square.data.push_back(static_cast<std::int8_t>(i < 32 ? 90 : -90));
+  square.loop_start = 0;
+  square.loop_length = 64;
+  spec.samples.push_back(square);
+  ModPattern pat;
+  pat.at(0, 0) = {49, 1, 'F', 0x01};
+  pat.at(0, 1) = {56, 1, 'F', 0xFF};
+  spec.patterns.push_back(pat);
+  pat.at(63, 2) = {0, 0, 'B', 0x01};
+  spec.patterns.push_back(pat);
+  spec.orders = {0, 0, 1};
+  return make_module(spec);
+}
+
 std::unique_ptr<LoadedSong> load(int orders = 2) { return LoadedSong::from_bytes(fast_song(orders), "fast.mod"); }
 std::unique_ptr<LoadedSong> load_pattern_loop() {
   return LoadedSong::from_bytes(fast_song(2, true), "loop.mod");
@@ -476,17 +498,18 @@ void test_finished() {
       bool finished;
     };
     std::vector<Obs> obs;
-    double last_heard = 0;
+    double last_write = 0;  // write time of the last buffer with audio
     for (int i = 0; i < 60; ++i) {
       rig.step();
+      const auto buf = rig.out->last_buffer();
+      if (std::any_of(buf.begin(), buf.end(), [](float v) { return v != 0.0f; })) last_write = rig.now();
       const Snapshot s = rig.player->snapshot(at(rig.now()));
-      if (s.has_frame) last_heard = std::max(last_heard, secs(s.frame.heard_at));
       obs.push_back({rig.now(), s.finished});
     }
     const Snapshot end = rig.player->snapshot(kFarFuture);
     CHECK(end.finished);
-    if (end.has_frame) last_heard = std::max(last_heard, secs(end.frame.heard_at));
-    const double last_write = last_heard - kLatency;  // write time of the final buffer
+    REQUIRE(last_write > 0);
+    const double last_heard = last_write + kLatency;
     bool any = false;
     for (const auto& o : obs) {
       if (o.t <= last_write + 1e-9) CHECK(!o.finished);       // rendered but not heard yet
@@ -522,6 +545,38 @@ void test_finished() {
     CHECK(!s.finished);
     CHECK(std::any_of(s.rows.begin(), s.rows.end(), [](const RowEvent& r) { return r.discontinuity && r.row == 0; }));
   }
+  // It restarts where a natural loop would (the module's restart position).
+  {
+    Rig rig;
+    rig.player->set_loop(true);
+    auto song = LoadedSong::from_bytes(restart_song(), "restart.mod");
+    const double dur = song->duration_s;
+    rig.player->swap(std::move(song));
+    const auto rows = play_past_one_loop(rig, dur);
+    int wrap_order = -1, wrap_row = -1;
+    for (std::size_t i = 1; i < rows.size(); ++i) {
+      if (rows[i].order < rows[i - 1].order) {
+        wrap_order = rows[i].order;
+        wrap_row = rows[i].row;
+        break;
+      }
+    }
+    CHECK_EQ(wrap_order, 1);
+    CHECK_EQ(wrap_row, 0);
+
+    Rig rig2;
+    rig2.player->swap(LoadedSong::from_bytes(restart_song(), "restart.mod"));
+    rig2.step(static_cast<int>(std::ceil(dur / kBufferS)) + 20);
+    CHECK(rig2.player->snapshot(kFarFuture).finished);
+    rig2.player->set_loop(true);
+    rig2.step(3);
+    const Snapshot s = rig2.player->snapshot(kFarFuture);
+    CHECK(!s.finished);
+    auto it = std::find_if(s.rows.begin(), s.rows.end(), [](const RowEvent& r) { return r.discontinuity; });
+    REQUIRE(it != s.rows.end());
+    CHECK_EQ(it->order, wrap_order);
+    CHECK_EQ(it->row, wrap_row);
+  }
 }
 
 void test_pause() {
@@ -540,11 +595,38 @@ void test_pause() {
   CHECK_EQ(a.frame.pos_s, b.frame.pos_s);
   const auto buf = rig.out->last_buffer();
   CHECK(std::all_of(buf.begin(), buf.end(), [](float v) { return v == 0.0f; }));
+  // The Frames heard while paused are silent: zero VU, same position.
+  REQUIRE(b.has_frame);
+  CHECK(secs(b.frame.heard_at) > secs(a.frame.heard_at));
+  for (int ch = 0; ch < 4; ++ch) CHECK_EQ(b.frame.vu_mono[static_cast<std::size_t>(ch)], 0.0f);
   rig.player->toggle_pause();
   rig.step(3);
   const Snapshot c = rig.player->snapshot(kFarFuture);
   CHECK(!c.paused);
   CHECK(c.frame.pos_s > b.frame.pos_s);
+  CHECK(c.frame.vu_mono[0] > 0.0f);
+
+  // A seek while paused shows at once: new position and its discontinuity row.
+  rig.player->toggle_pause();
+  rig.step(2);
+  (void)rig.player->snapshot(kFarFuture);
+  rig.player->seek_order(1);
+  rig.step(2);
+  const Snapshot d = rig.player->snapshot(kFarFuture);
+  REQUIRE(d.has_frame);
+  CHECK_EQ(d.frame.order, 1);
+  CHECK_EQ(d.frame.row, 0);
+  REQUIRE(d.rows.size() == 1);
+  CHECK(d.rows[0].discontinuity);
+  CHECK_EQ(d.rows[0].order, 1);
+  CHECK_EQ(d.rows[0].row, 0);
+  rig.player->toggle_pause();
+  rig.step(3);
+  const Snapshot e = rig.player->snapshot(kFarFuture);
+  REQUIRE(!e.rows.empty());
+  for (const auto& r : e.rows) CHECK(!r.discontinuity);  // logged once, not again on resume
+  CHECK_EQ(e.rows.front().order, 1);
+  CHECK_EQ(e.rows.front().row, 1);
 }
 
 void test_swap() {
@@ -602,11 +684,9 @@ void test_volume() {
   CHECK_EQ(b.player->volume(), 1.0f);
 }
 
-// Known exception (documented in player.hpp, to be accepted by the
-// maintainer): libopenmpt allocates once per song loop
-// (RowVisitor::Initialize), so this test does not cover the loop point. The
-// song is long enough (16 orders, ~10 s, ~470 buffers) that the 220 buffers
-// below never reach it.
+// Steady state between loop points: no allocation at all. The song is long
+// enough (16 orders, ~10 s, ~470 buffers) that the 220 buffers never wrap;
+// test_allocation_at_wrap covers the loop point.
 void test_no_allocation() {
   Rig rig;
   rig.player->set_loop(true);
@@ -623,6 +703,52 @@ void test_no_allocation() {
   }
   g_count.store(false);
   CHECK_EQ(g_audio_allocs.load(), 0L);
+}
+
+// Known exception (documented in player.hpp, pending maintainer acceptance):
+// with loop on, libopenmpt allocates inside read_interleaved_stereo at every
+// wrap (it reinitialises its row visitor). The Player must add nothing on
+// top: over the same frames, the audio thread allocates exactly as often as
+// a bare module_ext read loop does.
+void test_allocation_at_wrap() {
+  constexpr int kWarm = 20, kCount = 200, kSub = 128;
+  const auto bytes = fast_song(2);  // ~1.25 s: wraps 3 times in 200 buffers
+
+  // Bare libopenmpt on this thread, same sub-blocks and frame count.
+  long bare = 0;
+  {
+    auto song = LoadedSong::from_bytes(bytes, "bare.mod");
+    song->module->set_repeat_count(-1);
+    std::vector<float> buf(static_cast<std::size_t>(kSub) * 2);
+    for (int i = 0; i < kWarm * kFrames / kSub; ++i) song->module->read_interleaved_stereo(kRate, kSub, buf.data());
+    g_audio_tid.store(std::this_thread::get_id());
+    g_audio_allocs.store(0);
+    g_count.store(true);
+    for (int i = 0; i < kCount * kFrames / kSub; ++i) song->module->read_interleaved_stereo(kRate, kSub, buf.data());
+    g_count.store(false);
+    bare = g_audio_allocs.load();
+  }
+
+  Rig rig;
+  rig.player->set_loop(true);
+  rig.player->swap(LoadedSong::from_bytes(bytes, "fast.mod"));
+  rig.step(1);  // the silent buffer rendered before the swap
+  rig.step(kWarm);
+  (void)rig.player->snapshot(kFarFuture);
+  std::vector<RowEvent> rows;
+  g_audio_tid.store(rig.out->writer_thread());
+  g_audio_allocs.store(0);
+  g_count.store(true);
+  for (int i = 0; i < kCount; ++i) {
+    rig.step();
+    append(rows, rig.player->snapshot(at(rig.now())));
+  }
+  g_count.store(false);
+  append(rows, rig.player->snapshot(kFarFuture));
+  int wraps = 0;
+  for (std::size_t i = 1; i < rows.size(); ++i) wraps += rows[i].order < rows[i - 1].order ? 1 : 0;
+  CHECK(wraps >= 2);
+  CHECK_EQ(g_audio_allocs.load(), bare);
 }
 
 }  // namespace
@@ -643,5 +769,6 @@ int main() {
   test_swap();
   test_volume();
   test_no_allocation();
+  test_allocation_at_wrap();
   return check::report();
 }

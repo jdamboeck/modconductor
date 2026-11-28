@@ -28,10 +28,16 @@
 //   - A backward (order,row) jump within 50 ms of the song duration is the
 //     song's end. With loop off, libopenmpt then renders a short tail while
 //     already reporting its restart position; no row is logged from then on.
-//   - Known exception to the no-allocation rule: libopenmpt itself allocates
-//     once per song loop (it reinitialises its row visitor), and the wrap
-//     rebase may ask it for the restart time. Every other buffer is
-//     allocation-free.
+//   - While paused or finished the audio thread writes silence and still
+//     publishes one Frame per buffer: the current position and zero VU. A
+//     seek while paused logs its discontinuity row at once.
+//   - Re-enabling loop after the end resumes at the module's restart position
+//     (as a natural loop does), not at order 0.
+//   - Known exception to the no-allocation rule: with loop on, libopenmpt
+//     allocates inside read_interleaved_stereo each time the song wraps (it
+//     reinitialises its row visitor, about one allocation per order). Player
+//     code itself adds none at the wrap; player_tests checks that the count
+//     equals bare libopenmpt's. Every other buffer is allocation-free.
 
 #include <array>
 #include <atomic>
@@ -169,6 +175,7 @@ class Player {
   void note_row(int offset, double row_start_raw, PendingRow* rows, int& nrows, int cap);
   double song_pos(openmpt::module_ext& m) const;  // song time, rebased after each wrap
   void seeked(openmpt::module_ext& m);             // state after any set_position_*
+  void idle(Frame& frame, PendingRow* rows, int& nrows);  // paused or finished: silent Frame
   void publish(bool have_frame, const Frame& frame, const PendingRow* rows, int nrows, bool have_end,
                const EndState& end);
 
@@ -206,6 +213,7 @@ class Player {
   double row_start_pos_ = 0;
   int last_pattern_ = 0;
   bool in_tail_ = false;  // loop off and the song is past its last row
+  int restart_order_ = -1, restart_row_ = -1;  // where libopenmpt rewound at the end, if seen
   double pos_offset_ = 0;      // libopenmpt position minus song time (grows per loop)
   bool end_at_start_ = false;  // a seek reached the end: the end is heard at offset 0
   std::bitset<kMaxChannels> audio_mute_;
