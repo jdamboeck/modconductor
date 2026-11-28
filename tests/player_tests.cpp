@@ -1,8 +1,522 @@
-// Stub registered by #1. The owning stage-A2 issue replaces this with real tests.
+// Player and LoadedSong tests. They run with no audio device: a
+// ManualAudioOutput is stepped buffer by buffer, the latency is fake (0.1 s)
+// and the clock read by the audio thread is injected.
 
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <filesystem>
+#include <memory>
+#include <new>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "core/audio_output.hpp"
+#include "core/loaded_song.hpp"
+#include "core/player.hpp"
 #include "support/check.hpp"
+#include "support/make_module.hpp"
+
+using namespace modconductor;
+using namespace modconductor::test;
+
+// --- Allocation counter (test-only global operator new) ---------------------
+// Counts allocations made on the audio thread while g_count is set.
+
+namespace {
+std::atomic<bool> g_count{false};
+std::atomic<std::thread::id> g_audio_tid{};
+std::atomic<long> g_audio_allocs{0};
+}  // namespace
+
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic ignored "-Wmismatched-new-delete"  // new/delete map to malloc/free here
+#endif
+void* operator new(std::size_t n) {
+  if (g_count.load(std::memory_order_relaxed) && std::this_thread::get_id() == g_audio_tid.load()) {
+    g_audio_allocs.fetch_add(1);
+    if (std::getenv("PLAYER_TESTS_ABORT_ON_ALLOC")) std::abort();
+  }
+  void* p = std::malloc(n == 0 ? 1 : n);
+  if (p == nullptr) throw std::bad_alloc();
+  return p;
+}
+void* operator new[](std::size_t n) { return ::operator new(n); }
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete[](void* p) noexcept { std::free(p); }
+void operator delete(void* p, std::size_t) noexcept { std::free(p); }
+void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
+
+namespace {
+
+constexpr double kLatency = 0.1;
+constexpr int kRate = 48000;
+constexpr int kFrames = 1024;
+constexpr double kBufferS = static_cast<double>(kFrames) / kRate;
+
+TimePoint at(double s) {
+  return TimePoint{} + std::chrono::duration_cast<PlayerClock::duration>(std::chrono::duration<double>(s));
+}
+double secs(TimePoint t) { return std::chrono::duration<double>(t.time_since_epoch()).count(); }
+const TimePoint kFarFuture = at(1e6);
+
+// A 4-channel MOD at speed 1 / tempo 255 (9.8 ms rows, shorter than one
+// 21.3 ms buffer). Every channel plays a looping square from row 0.
+std::vector<std::byte> fast_song(int orders) {
+  ModuleSpec spec;
+  spec.title = "player test";
+  spec.channels = 4;
+  ModSample square;
+  square.name = "square";
+  for (int i = 0; i < 64; ++i) square.data.push_back(static_cast<std::int8_t>(i < 32 ? 90 : -90));
+  square.loop_start = 0;
+  square.loop_length = 64;
+  spec.samples.push_back(square);
+  ModPattern pat;
+  pat.at(0, 0) = {49, 1, 'F', 0x01};  // speed 1
+  pat.at(0, 1) = {56, 1, 'F', 0xFF};  // tempo 255
+  pat.at(0, 2) = {61, 1, 0, 0};
+  pat.at(0, 3) = {44, 1, 0, 0};
+  spec.patterns.push_back(pat);
+  spec.patterns.push_back(pat);
+  for (int o = 0; o < orders; ++o) spec.orders.push_back(o % 2);
+  return make_module(spec);
+}
+
+std::unique_ptr<LoadedSong> load(int orders = 2) { return LoadedSong::from_bytes(fast_song(orders), "fast.mod"); }
+
+// A Player on a ManualAudioOutput with an injected clock.
+struct Rig {
+  std::atomic<std::int64_t> clock_ns{0};
+  ManualAudioOutput* out = nullptr;
+  std::unique_ptr<Player> player;
+  double t = 10.0;  // test clock, seconds
+
+  Rig() {
+    auto o = std::make_unique<ManualAudioOutput>(kLatency, kRate, kFrames);
+    out = o.get();
+    PlayerOptions opts;
+    opts.clock = [this] { return TimePoint{} + std::chrono::nanoseconds(clock_ns.load()); };
+    set_clock(t);
+    player = std::make_unique<Player>(std::move(o), std::move(opts));
+  }
+
+  void set_clock(double s) { clock_ns.store(static_cast<std::int64_t>(std::llround(s * 1e9))); }
+
+  // Completes one buffer write at time t (then advances t by one buffer).
+  void step(int n = 1) {
+    for (int i = 0; i < n; ++i) {
+      set_clock(t);
+      out->step(1);
+      t += kBufferS;
+    }
+  }
+  double now() const { return t - kBufferS; }  // time of the latest completed write
+};
+
+void append(std::vector<RowEvent>& all, const Snapshot& s) { all.insert(all.end(), s.rows.begin(), s.rows.end()); }
+
+// --- LoadedSong ------------------------------------------------------------
+
+void test_loaded_song() {
+  bool threw = false;
+  try {
+    LoadedSong::open("/nonexistent/modconductor/none.mod");
+  } catch (const std::runtime_error&) {
+    threw = true;
+  }
+  CHECK(threw);
+
+  const auto dir = std::filesystem::temp_directory_path();
+  const auto garbage = dir / "modconductor_player_garbage.mod";
+  std::vector<std::byte> junk(300, std::byte{0x5A});
+  write_file(garbage, junk);
+  threw = false;
+  try {
+    LoadedSong::open(garbage.string());
+  } catch (const std::runtime_error&) {
+    threw = true;
+  }
+  CHECK(threw);
+
+  const auto good = dir / "modconductor_player_good.mod";
+  const auto bytes = fast_song(2);
+  write_file(good, bytes);
+  const auto song = LoadedSong::open(good.string());
+  REQUIRE(song != nullptr);
+  CHECK(song->module != nullptr);
+  CHECK(song->inter != nullptr);
+  CHECK(song->inter2 != nullptr);
+  CHECK(song->info != nullptr);
+  CHECK(song->art != nullptr);
+  REQUIRE(song->bytes != nullptr);
+  CHECK_EQ(song->bytes->size(), bytes.size());
+  CHECK_EQ(song->num_channels, 4);
+  CHECK(song->duration_s > 0.5);
+  CHECK_EQ(song->path, good.string());
+
+  std::error_code ec;
+  std::filesystem::remove(garbage, ec);
+  std::filesystem::remove(good, ec);
+}
+
+// --- Player ----------------------------------------------------------------
+
+void test_no_song() {
+  Rig rig;
+  rig.step(3);
+  const Snapshot s = rig.player->snapshot(kFarFuture);
+  CHECK(!s.has_song);
+  CHECK(!s.has_frame);
+  CHECK(s.rows.empty());
+  CHECK(!s.finished);
+  CHECK(rig.player->song() == nullptr);
+  const auto buf = rig.out->last_buffer();
+  CHECK(std::all_of(buf.begin(), buf.end(), [](float v) { return v == 0.0f; }));
+}
+
+void check_pattern_rows(const std::vector<RowEvent>& rows, int order) {
+  std::vector<int> seen;
+  for (const auto& r : rows) {
+    if (r.order == order) seen.push_back(r.row);
+  }
+  CHECK_EQ(seen.size(), std::size_t{64});
+  for (std::size_t i = 0; i < seen.size(); ++i) {
+    if (!CHECK_EQ(seen[i], static_cast<int>(i))) break;
+  }
+}
+
+void test_rows_without_gaps() {
+  Rig rig;
+  rig.player->swap(load(2));
+  std::vector<RowEvent> all;
+  for (int i = 0; i < 90; ++i) {
+    rig.step();
+    append(all, rig.player->snapshot(kFarFuture));
+  }
+  REQUIRE(!all.empty());
+  CHECK(all.front().discontinuity);
+  CHECK_EQ(all.front().order, 0);
+  CHECK_EQ(all.front().row, 0);
+  for (std::size_t i = 1; i < all.size(); ++i) CHECK(!all[i].discontinuity);
+  check_pattern_rows(all, 0);
+  check_pattern_rows(all, 1);
+  // Loop is off: the tail libopenmpt renders after 1:63 logs no row.
+  CHECK_EQ(all.back().order, 1);
+  CHECK_EQ(all.back().row, 63);
+  for (std::size_t i = 1; i < all.size(); ++i) CHECK(all[i].heard_at >= all[i - 1].heard_at);
+}
+
+void test_latency() {
+  Rig rig;
+  rig.player->swap(load(2));
+  rig.step();  // the silent buffer rendered before the swap
+  const double first_write = rig.t;
+  std::vector<RowEvent> all;
+  bool saw_frame = false;
+  for (int i = 0; i < 40; ++i) {
+    rig.step();
+    const TimePoint now = at(rig.now());
+    const Snapshot s = rig.player->snapshot(now);
+    if (s.has_frame) {
+      saw_frame = true;
+      CHECK(s.frame.heard_at <= now);
+      CHECK(rig.now() >= first_write + kLatency - 1e-9);
+    } else if (rig.now() >= first_write + kLatency + kBufferS) {
+      CHECK(!"a frame should be audible by now");
+    }
+    for (const auto& r : s.rows) CHECK(r.heard_at <= now);
+    // Asking again at the same time returns no row twice.
+    CHECK(rig.player->snapshot(now).rows.empty());
+    append(all, s);
+  }
+  CHECK(saw_frame);
+  // The first frame is heard L after its write.
+  Rig rig2;
+  rig2.player->swap(load(2));
+  rig2.step(2);
+  const double write_t = rig2.now();
+  CHECK(!rig2.player->snapshot(at(write_t + kLatency - 0.001)).has_frame);
+  const Snapshot s2 = rig2.player->snapshot(at(write_t + kLatency + 0.001));
+  CHECK(s2.has_frame);
+  CHECK(std::abs(secs(s2.frame.heard_at) - (write_t + kLatency)) < 1e-6);
+
+  // Exactly once across calls: consecutive (order,row) pairs never repeat.
+  append(all, rig.player->snapshot(kFarFuture));
+  REQUIRE(all.size() > 10);
+  for (std::size_t i = 1; i < all.size(); ++i) {
+    CHECK(!(all[i].order == all[i - 1].order && all[i].row == all[i - 1].row));
+  }
+  CHECK_EQ(all.front().row, 0);
+}
+
+void test_seek_order() {
+  Rig rig;
+  rig.player->swap(load(3));
+  rig.step(4);
+  (void)rig.player->snapshot(kFarFuture);
+  rig.player->seek_order(1);
+  rig.step(2);
+  const Snapshot s = rig.player->snapshot(kFarFuture);
+  auto it = std::find_if(s.rows.begin(), s.rows.end(), [](const RowEvent& r) { return r.discontinuity; });
+  REQUIRE(it != s.rows.end());
+  CHECK_EQ(it->order, 1);
+  CHECK_EQ(it->row, 0);
+  for (auto j = it + 1; j != s.rows.end(); ++j) CHECK(!j->discontinuity);
+  CHECK(s.has_frame);
+  CHECK_EQ(s.frame.order, 1);
+
+  // Out-of-range orders are ignored.
+  rig.player->seek_order(99);
+  rig.step(2);
+  const Snapshot s2 = rig.player->snapshot(kFarFuture);
+  for (const auto& r : s2.rows) CHECK(!r.discontinuity);
+}
+
+void test_seek_seconds() {
+  Rig rig;
+  rig.player->swap(load(4));
+  rig.step(3);
+  rig.player->seek_seconds(1.0);
+  rig.step(2);
+  Snapshot s = rig.player->snapshot(kFarFuture);
+  REQUIRE(s.has_frame);
+  CHECK(s.frame.pos_s > 1.0);
+  rig.player->seek_seconds(-100.0);  // clamped to 0
+  rig.step(2);
+  s = rig.player->snapshot(kFarFuture);
+  auto it = std::find_if(s.rows.begin(), s.rows.end(), [](const RowEvent& r) { return r.discontinuity; });
+  REQUIRE(it != s.rows.end());
+  CHECK_EQ(it->order, 0);
+  CHECK_EQ(it->row, 0);
+  CHECK(s.frame.pos_s < 0.1);
+}
+
+void test_mute_solo() {
+  Rig rig;
+  rig.player->set_loop(true);
+  rig.player->swap(load(2));
+  rig.step(4);
+  Snapshot s = rig.player->snapshot(kFarFuture);
+  REQUIRE(s.has_frame);
+  CHECK_EQ(s.nch, 4);
+  CHECK_EQ(s.frame.nch, 4);
+  CHECK(s.frame.vu_mono[0] > 0.0f);
+  CHECK(!s.mute[0]);
+  for (int ch = 0; ch < 4; ++ch) {
+    CHECK(s.frame.pan[static_cast<std::size_t>(ch)] >= 0.0f);
+    CHECK(s.frame.pan[static_cast<std::size_t>(ch)] <= 1.0f);
+  }
+
+  rig.player->set_mute(0, true);
+  rig.step(3);
+  s = rig.player->snapshot(kFarFuture);
+  CHECK(s.mute[0]);
+  CHECK_EQ(s.frame.vu_mono[0], 0.0f);
+  CHECK(s.frame.vu_mono[1] > 0.0f);
+
+  rig.player->solo({1});
+  rig.step(3);
+  s = rig.player->snapshot(kFarFuture);
+  CHECK(s.mute[0]);
+  CHECK(!s.mute[1]);
+  CHECK(s.mute[2]);
+  CHECK(s.mute[3]);
+  CHECK_EQ(s.frame.vu_mono[0], 0.0f);
+  CHECK(s.frame.vu_mono[1] > 0.0f);
+  CHECK_EQ(s.frame.vu_mono[2], 0.0f);
+  CHECK_EQ(s.frame.vu_mono[3], 0.0f);
+  // Only channel 1 sounds now: check the module really muted the others.
+  const auto solo_buf = rig.out->last_buffer();
+  CHECK(std::any_of(solo_buf.begin(), solo_buf.end(), [](float v) { return v != 0.0f; }));
+
+  rig.player->solo({});
+  rig.step(3);
+  s = rig.player->snapshot(kFarFuture);
+  for (int ch = 0; ch < 4; ++ch) CHECK(!s.mute[static_cast<std::size_t>(ch)]);
+  CHECK(s.frame.vu_mono[0] > 0.0f);
+
+  rig.player->set_mute(7, true);  // out of range: ignored
+  CHECK(!rig.player->snapshot(kFarFuture).mute[7]);
+}
+
+void test_finished() {
+  // Loop off: finished only once the end has been heard.
+  {
+    Rig rig;
+    rig.player->set_loop(false);
+    rig.player->swap(load(1));  // 64 rows at ~9.8 ms
+    struct Obs {
+      double t;
+      bool finished;
+    };
+    std::vector<Obs> obs;
+    double last_heard = 0;
+    for (int i = 0; i < 60; ++i) {
+      rig.step();
+      const Snapshot s = rig.player->snapshot(at(rig.now()));
+      if (s.has_frame) last_heard = std::max(last_heard, secs(s.frame.heard_at));
+      obs.push_back({rig.now(), s.finished});
+    }
+    const Snapshot end = rig.player->snapshot(kFarFuture);
+    CHECK(end.finished);
+    if (end.has_frame) last_heard = std::max(last_heard, secs(end.frame.heard_at));
+    const double last_write = last_heard - kLatency;  // write time of the final buffer
+    bool any = false;
+    for (const auto& o : obs) {
+      if (o.t <= last_write + 1e-9) CHECK(!o.finished);       // rendered but not heard yet
+      if (o.t < last_heard - kBufferS - 1e-9) CHECK(!o.finished);
+      if (o.t >= last_heard + 1e-9) CHECK(o.finished);
+      any = any || o.finished;
+    }
+    CHECK(any);
+  }
+  // Loop on: never finished.
+  {
+    Rig rig;
+    rig.player->set_loop(true);
+    rig.player->swap(load(1));
+    bool finished = false;
+    for (int i = 0; i < 120; ++i) {
+      rig.step();
+      finished = finished || rig.player->snapshot(at(rig.now())).finished;
+    }
+    CHECK(!finished);
+    CHECK(rig.player->snapshot(kFarFuture).has_frame);
+    CHECK(rig.player->snapshot(kFarFuture).loop);
+  }
+  // Turning loop on after the end restarts the song.
+  {
+    Rig rig;
+    rig.player->swap(load(1));
+    rig.step(50);
+    CHECK(rig.player->snapshot(kFarFuture).finished);
+    rig.player->set_loop(true);
+    rig.step(3);
+    const Snapshot s = rig.player->snapshot(kFarFuture);
+    CHECK(!s.finished);
+    CHECK(std::any_of(s.rows.begin(), s.rows.end(), [](const RowEvent& r) { return r.discontinuity && r.row == 0; }));
+  }
+}
+
+void test_pause() {
+  Rig rig;
+  rig.player->set_loop(true);
+  rig.player->swap(load(2));
+  rig.step(3);
+  rig.player->toggle_pause();
+  CHECK(rig.player->paused());
+  rig.step(2);  // the buffer rendered before the pause is still heard
+  const Snapshot a = rig.player->snapshot(kFarFuture);
+  CHECK(a.paused);
+  rig.step(4);
+  const Snapshot b = rig.player->snapshot(kFarFuture);
+  CHECK(b.rows.empty());
+  CHECK_EQ(a.frame.pos_s, b.frame.pos_s);
+  const auto buf = rig.out->last_buffer();
+  CHECK(std::all_of(buf.begin(), buf.end(), [](float v) { return v == 0.0f; }));
+  rig.player->toggle_pause();
+  rig.step(3);
+  const Snapshot c = rig.player->snapshot(kFarFuture);
+  CHECK(!c.paused);
+  CHECK(c.frame.pos_s > b.frame.pos_s);
+}
+
+void test_swap() {
+  Rig rig;
+  rig.player->swap(load(2));
+  const auto gen1 = rig.player->song_generation();
+  rig.step(5);  // rows of song 1 left unread
+  rig.player->set_volume(0.3f);
+  rig.player->toggle_pause();
+  rig.player->set_mute(2, true);
+  rig.player->swap(load(3));
+  const auto gen2 = rig.player->song_generation();
+  CHECK_EQ(gen2, gen1 + 1);
+  CHECK(!rig.player->paused());  // swap unpauses
+  rig.step(4);
+  const Snapshot s = rig.player->snapshot(kFarFuture);
+  CHECK_EQ(s.song_generation, gen2);
+  CHECK_EQ(s.volume, 0.3f);
+  CHECK(!s.mute[2]);
+  REQUIRE(!s.rows.empty());
+  for (const auto& r : s.rows) CHECK_EQ(r.generation, gen2);
+  CHECK(s.rows.front().discontinuity);
+  CHECK_EQ(s.rows.front().order, 0);
+  CHECK_EQ(s.rows.front().row, 0);
+  CHECK(s.has_frame);
+  CHECK_EQ(s.frame.generation, gen2);
+  CHECK(rig.player->song() != nullptr);
+  CHECK(rig.player->art() != nullptr);
+
+  rig.player->swap(nullptr);  // unload
+  rig.step(2);
+  const Snapshot e = rig.player->snapshot(kFarFuture);
+  CHECK(!e.has_song);
+  CHECK(!e.has_frame);
+  CHECK(e.rows.empty());
+}
+
+void test_volume() {
+  Rig a, b;
+  a.player->set_loop(true);
+  b.player->set_loop(true);
+  a.player->swap(load(2));
+  b.player->swap(load(2));
+  b.player->set_volume(0.5f);
+  a.step(6);
+  b.step(6);
+  const auto fa = a.out->last_buffer();
+  const auto fb = b.out->last_buffer();
+  REQUIRE(fa.size() == fb.size());
+  CHECK(std::any_of(fa.begin(), fa.end(), [](float v) { return std::abs(v) > 0.01f; }));
+  float worst = 0;
+  for (std::size_t i = 0; i < fa.size(); ++i) worst = std::max(worst, std::abs(fb[i] - 0.5f * fa[i]));
+  CHECK(worst < 1e-6f);
+  b.player->set_volume(2.0f);  // clamped
+  CHECK_EQ(b.player->volume(), 1.0f);
+}
+
+// libopenmpt allocates once per song loop (RowVisitor::Initialize), so the
+// song is long enough (16 orders, ~10 s, ~470 buffers) that the 220 buffers
+// below never reach the loop point.
+void test_no_allocation() {
+  Rig rig;
+  rig.player->set_loop(true);
+  rig.player->swap(load(16));
+  rig.step(20);  // warm up
+  (void)rig.player->snapshot(kFarFuture);
+  g_audio_tid.store(rig.out->writer_thread());
+  g_audio_allocs.store(0);
+  g_count.store(true);
+  for (int i = 0; i < 200; ++i) {
+    if (i % 50 == 10) rig.player->set_mute(1, (i / 50) % 2 == 0);
+    rig.step();
+    (void)rig.player->snapshot(at(rig.now()));
+  }
+  g_count.store(false);
+  CHECK_EQ(g_audio_allocs.load(), 0L);
+}
+
+}  // namespace
 
 int main() {
-  CHECK(true);
+  test_loaded_song();
+  test_no_song();
+  test_rows_without_gaps();
+  test_latency();
+  test_seek_order();
+  test_seek_seconds();
+  test_mute_solo();
+  test_finished();
+  test_pause();
+  test_swap();
+  test_volume();
+  test_no_allocation();
   return check::report();
 }

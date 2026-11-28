@@ -1,5 +1,223 @@
 #pragma once
 
-// Stub created by #1. The owning M0 issue defines this API.
+// Playback engine: one audio output for the life of the process, an audio
+// thread that renders the current LoadedSong, and a latency-aware snapshot()
+// for the render path.
+//
+// Threading:
+//   - Every public Player method is called from ONE thread (the UI/main
+//     thread). The Player is not safe to share between UI threads.
+//   - The audio thread owns the module while it is swapped in. Seek, mute,
+//     solo, loop and pause reach it through a fixed-capacity SPSC command
+//     queue, drained before each buffer (libopenmpt is not thread-safe).
+//   - The audio thread never waits on the UI: it takes the graph and ring
+//     locks with try_lock only. If the graph lock is busy (a swap in progress)
+//     it writes one buffer of silence; if the ring lock is busy it keeps the
+//     Frame/RowEvents in a fixed staging buffer and pushes them next buffer.
+//   - The audio thread makes no heap allocation in steady state.
+//   - snapshot(), song() and art() are all the render path uses. They never
+//     call libopenmpt.
+//
+// Limits:
+//   - Channels beyond kMaxChannels get no VU, pan or mute.
+//   - Rows are sampled after every sub-block (128 frames, 2.7 ms at 48 kHz):
+//     a row shorter than one sub-block can still be missed.
+//   - With loop off, libopenmpt renders a short tail after the last row while
+//     already reporting its restart position (0:0). A backward jump past the
+//     song duration marks that tail; no row is logged from then on.
+//   - libopenmpt itself allocates once per song loop (it reinitialises its
+//     row visitor); every other buffer is allocation-free.
 
-namespace modconductor {}
+#include <array>
+#include <atomic>
+#include <bitset>
+#include <chrono>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <thread>
+#include <vector>
+
+#include "core/audio_output.hpp"
+#include "core/frame_ring.hpp"
+#include "core/loaded_song.hpp"
+
+namespace modconductor {
+
+inline constexpr int kMaxChannels = 128;
+inline constexpr std::size_t kFrameRingCapacity = 64;
+inline constexpr std::size_t kRowRingCapacity = 256;
+inline constexpr std::size_t kCommandQueueCapacity = 256;
+
+using PlayerClock = std::chrono::steady_clock;
+using TimePoint = PlayerClock::time_point;
+
+// Playback state at the end of one rendered buffer.
+struct Frame {
+  std::uint64_t generation = 0;
+  int order = 0, pattern = 0, row = 0;
+  int speed = 0;
+  double tempo = 0;
+  double pos_s = 0;            // module position at the end of the buffer
+  double row_start_pos_s = 0;  // module position where the current row started
+  int nch = 0;                 // min(channels, kMaxChannels)
+  std::array<float, kMaxChannels> vu_mono{};
+  std::array<float, kMaxChannels> vu_l{};
+  std::array<float, kMaxChannels> vu_r{};
+  std::array<float, kMaxChannels> pan{};  // 0 = left, 0.5 = centre, 1 = right
+  TimePoint heard_at{};        // when the end of this buffer reaches the listener
+};
+
+// One (order,row) change, sampled after a sub-block.
+struct RowEvent {
+  std::uint64_t generation = 0;
+  int order = 0, pattern = 0, row = 0;
+  double row_start_pos_s = 0;
+  bool discontinuity = false;  // first row after a swap or a seek
+  TimePoint heard_at{};
+};
+
+struct Snapshot {
+  bool has_song = false;
+  bool has_frame = false;          // false until the first Frame is heard
+  Frame frame;                     // the newest Frame with heard_at <= now
+  std::vector<RowEvent> rows;      // rows heard since the previous snapshot(), in order
+  bool paused = false;
+  bool finished = false;           // the last audio of the song has been heard (loop off)
+  bool loop = false;
+  bool error = false;              // the audio output failed
+  std::uint64_t song_generation = 0;
+  int nch = 0;
+  std::array<bool, kMaxChannels> mute{};
+  float volume = 1.0f;
+};
+
+struct PlayerOptions {
+  int sub_block_frames = 128;
+  // Clock read by the audio thread after each write; defaults to steady_clock.
+  std::function<TimePoint()> clock;
+  // Added to every heard_at; tune by ear.
+  double heard_at_trim_s = 0.0;
+};
+
+class Player {
+ public:
+  // Constant trim added to heard_at by default (seconds). Tune by ear.
+  static constexpr double kHeardAtTrimS = 0.0;
+
+  explicit Player(std::unique_ptr<AudioOutput> output, PlayerOptions options = {});
+  ~Player();
+  Player(const Player&) = delete;
+  Player& operator=(const Player&) = delete;
+
+  // Replaces the current song (nullptr unloads it). Bumps song_generation,
+  // resets mute/solo and the rings, reapplies loop and unpauses. Volume is
+  // kept. The old song is destroyed on the calling thread after the lock is
+  // released. The output stream stays open.
+  void swap(std::unique_ptr<LoadedSong> next);
+
+  Snapshot snapshot(TimePoint now);
+
+  void toggle_pause();
+  void seek_order(int order);
+  void seek_seconds(double delta_s);  // current position + delta, clamped to [0, duration]
+  void set_volume(float v);           // 0..1
+  void set_loop(bool on);
+  void set_mute(int ch, bool on);
+  void solo(const std::vector<int>& chs);  // mutes every other channel; empty clears
+
+  bool paused() const { return paused_; }
+  bool loop() const { return loop_; }
+  float volume() const { return volume_.load(std::memory_order_relaxed); }
+  std::uint64_t song_generation() const { return generation_; }
+  bool error() const;
+
+  std::shared_ptr<const SongInfo> song() const { return info_; }
+  std::shared_ptr<const InstrumentArt> art() const { return art_; }
+
+ private:
+  enum class CmdType : std::uint8_t { SetPaused, SeekOrder, SeekSeconds, SetLoop, SetMuteMask };
+  struct Command {
+    CmdType type = CmdType::SetPaused;
+    std::uint64_t generation = 0;
+    bool flag = false;
+    int value = 0;
+    double seconds = 0;
+    std::bitset<kMaxChannels> mask;
+  };
+  struct EndState {
+    std::uint64_t generation = 0;
+    bool valid = false;
+    TimePoint heard_at{};
+  };
+  struct PendingRow {
+    RowEvent ev;
+    int offset = 0;  // frame offset in the buffer
+  };
+
+  void push_command(Command c);
+  void push_mute_mask();
+  void audio_main();
+  void drain_commands();       // audio thread, graph lock held
+  int render(float* out, int frames, Frame& frame, PendingRow* rows, int& nrows);  // returns end offset or -1
+  void note_row(int offset, double row_start, PendingRow* rows, int& nrows, int cap);
+  void publish(bool have_frame, const Frame& frame, const PendingRow* rows, int nrows, bool have_end,
+               const EndState& end);
+
+  // --- fixed after construction
+  std::unique_ptr<AudioOutput> out_;
+  PlayerOptions opts_;
+  int sample_rate_;
+  int buffer_frames_;
+  double latency_s_;
+
+  // --- UI-thread state (mirrors what was requested)
+  std::uint64_t generation_ = 0;
+  bool paused_ = false;
+  bool loop_ = false;
+  int nch_ = 0;
+  std::bitset<kMaxChannels> mute_;
+  std::shared_ptr<const SongInfo> info_;
+  std::shared_ptr<const InstrumentArt> art_;
+  bool has_last_frame_ = false;
+  Frame last_frame_;
+  std::atomic<float> volume_{1.0f};
+
+  SpscQueue<Command, kCommandQueueCapacity> commands_;
+
+  // --- guarded by graph_mutex_ (audio thread holds it for one render)
+  std::mutex graph_mutex_;
+  std::unique_ptr<LoadedSong> song_;
+  std::uint64_t audio_gen_ = 0;
+  bool audio_paused_ = false;
+  bool audio_loop_ = false;
+  bool audio_ended_ = false;
+  bool end_dirty_ = false;     // the EndState changed and must be published
+  bool pending_start_ = true;  // emit the start row (discontinuity) before the next render
+  int last_order_ = -1, last_row_ = -1;
+  double row_start_pos_ = 0;
+  int last_pattern_ = 0;
+  bool in_tail_ = false;  // loop off and the song is past its last row
+  std::bitset<kMaxChannels> audio_mute_;
+  std::array<float, kMaxChannels> pan_hold_{};
+
+  // --- guarded by ring_mutex_
+  std::mutex ring_mutex_;
+  FixedRing<Frame, kFrameRingCapacity> frames_;
+  FixedRing<RowEvent, kRowRingCapacity> rows_;
+  EndState end_;
+
+  // --- audio thread only
+  std::vector<float> buffer_;
+  FixedRing<Frame, 8> stage_frames_;
+  FixedRing<RowEvent, kRowRingCapacity> stage_rows_;
+  bool stage_end_dirty_ = false;
+
+  EndState stage_end_;
+
+  std::atomic<bool> running_{true};
+  std::thread thread_;
+};
+
+}  // namespace modconductor
