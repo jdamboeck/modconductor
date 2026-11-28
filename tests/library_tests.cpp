@@ -307,6 +307,23 @@ int main() {
     CHECK(out.size() >= tail.size() && out.compare(out.size() - tail.size(), tail.size(), tail) == 0);
   }
 
+  // Control bytes in a file name never reach the terminal.
+  {
+    std::FILE* f = std::tmpfile();
+    REQUIRE(f != nullptr);
+    {
+      ScanProgressPrinter p(f, true, 80);
+      p.update(1, 1, std::string("/x/a\x1b]0;t\x07\nb\rc\x7f.mod"));
+    }
+    std::fflush(f);
+    std::rewind(f);
+    std::string out;
+    int c;
+    while ((c = std::fgetc(f)) != EOF) out.push_back(static_cast<char>(c));
+    std::fclose(f);
+    CHECK_EQ(out, std::string("\r\x1b[Kscanning 1/1 · /x/a?]0;t??b?c?.mod"));
+  }
+
   // --- SIGINT helper ----------------------------------------------------------------
   {
     struct sigaction before {};

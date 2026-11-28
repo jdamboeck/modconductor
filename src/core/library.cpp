@@ -294,6 +294,16 @@ std::size_t terminal_width(std::FILE* out) {
   return 80;
 }
 
+// Replaces C0 control bytes and DEL with '?', so a file name cannot break the
+// single-line progress or send escape sequences to the terminal.
+std::string printable_path(std::string s) {
+  for (char& c : s) {
+    const auto u = static_cast<unsigned char>(c);
+    if (u < 0x20 || u == 0x7F) c = '?';
+  }
+  return s;
+}
+
 // Byte-truncates from the left, keeping the tail of the path ("…/dir/file.xm"),
 // without splitting a UTF-8 sequence.
 std::string truncate_left(const std::string& s, std::size_t max_cols) {
@@ -324,7 +334,7 @@ void ScanProgressPrinter::update(std::size_t done, std::size_t total, const fs::
   const std::string prefix = "scanning " + std::to_string(done) + "/" + std::to_string(total) + " · ";
   const std::size_t prefix_cols = prefix.size() - 1;  // the middle dot is 2 bytes, 1 column
   const std::size_t room = width_ > prefix_cols + 1 ? width_ - prefix_cols - 1 : 0;
-  const std::string line = prefix + truncate_left(path.string(), room);
+  const std::string line = prefix + truncate_left(printable_path(path.string()), room);
   std::fprintf(out_, "\r\x1b[K%s", line.c_str());
   std::fflush(out_);
   line_open_ = true;
