@@ -67,7 +67,7 @@ const TimePoint kFarFuture = at(1e6);
 
 // A 4-channel MOD at speed 1 / tempo 255 (9.8 ms rows, shorter than one
 // 21.3 ms buffer). Every channel plays a looping square from row 0.
-std::vector<std::byte> fast_song(int orders) {
+std::vector<std::byte> fast_song(int orders, bool pattern_loop = false) {
   ModuleSpec spec;
   spec.title = "player test";
   spec.channels = 4;
@@ -83,12 +83,19 @@ std::vector<std::byte> fast_song(int orders) {
   pat.at(0, 2) = {61, 1, 0, 0};
   pat.at(0, 3) = {44, 1, 0, 0};
   spec.patterns.push_back(pat);
+  if (pattern_loop) {  // pattern 1 plays rows 10..20 twice (E60 / E61)
+    pat.at(10, 3) = {0, 0, 'E', 0x60};
+    pat.at(20, 3) = {0, 0, 'E', 0x61};
+  }
   spec.patterns.push_back(pat);
   for (int o = 0; o < orders; ++o) spec.orders.push_back(o % 2);
   return make_module(spec);
 }
 
 std::unique_ptr<LoadedSong> load(int orders = 2) { return LoadedSong::from_bytes(fast_song(orders), "fast.mod"); }
+std::unique_ptr<LoadedSong> load_pattern_loop() {
+  return LoadedSong::from_bytes(fast_song(2, true), "loop.mod");
+}
 
 // A Player on a ManualAudioOutput with an injected clock.
 struct Rig {
@@ -297,6 +304,119 @@ void test_seek_seconds() {
   CHECK(s.frame.pos_s < 0.1);
 }
 
+// Steps until the song has wrapped once (loop on) and the frame is early in
+// the second pass. Returns the rows collected so far.
+std::vector<RowEvent> play_past_one_loop(Rig& rig, double duration) {
+  std::vector<RowEvent> all;
+  const int buffers = static_cast<int>(std::ceil((duration + 0.08) / kBufferS));
+  for (int i = 0; i < buffers; ++i) {
+    rig.step();
+    append(all, rig.player->snapshot(kFarFuture));
+  }
+  return all;
+}
+
+// Loop on, one full loop, then loop off: an in-song backward jump (pattern
+// loop) is not the end, and every row through 1:63 is still logged.
+void test_loop_then_loop_off() {
+  Rig rig;
+  rig.player->set_loop(true);
+  auto song = load_pattern_loop();
+  const double dur = song->duration_s;
+  rig.player->swap(std::move(song));
+  const auto first = play_past_one_loop(rig, dur);
+  const Snapshot s0 = rig.player->snapshot(kFarFuture);
+  REQUIRE(s0.has_frame);
+  CHECK_EQ(s0.frame.order, 0);  // second pass, still in order 0
+  CHECK(s0.frame.pos_s <= dur);
+  CHECK(s0.frame.pos_s < 0.3);
+  // Every Frame/row position stays song time across the wrap.
+  for (const auto& r : first) CHECK(r.row_start_pos_s <= dur + 1e-9);
+
+  rig.player->set_loop(false);
+  std::vector<RowEvent> rows;
+  for (int i = 0; i < 90; ++i) {
+    rig.step();
+    append(rows, rig.player->snapshot(kFarFuture));
+  }
+  REQUIRE(!rows.empty());
+  std::vector<int> order1;
+  for (const auto& r : rows) {
+    if (r.order == 1) order1.push_back(r.row);
+  }
+  CHECK_EQ(order1.size(), std::size_t{64 + 11});  // rows 10..20 twice
+  CHECK_EQ(rows.back().order, 1);
+  CHECK_EQ(rows.back().row, 63);
+  CHECK(rig.player->snapshot(kFarFuture).finished);
+}
+
+// After a loop, seek_seconds works from the song position, not libopenmpt's
+// cumulative one.
+void test_seek_after_loop() {
+  Rig rig;
+  rig.player->set_loop(true);
+  auto song = load_pattern_loop();
+  const double dur = song->duration_s;
+  rig.player->swap(std::move(song));
+  (void)play_past_one_loop(rig, dur + 0.2);
+  const Snapshot s0 = rig.player->snapshot(kFarFuture);
+  REQUIRE(s0.has_frame);
+  const double before = s0.frame.pos_s;
+  CHECK(before > 0.15);
+  CHECK(before < 0.5);
+
+  rig.player->seek_seconds(-0.1);
+  rig.step(2);
+  Snapshot s = rig.player->snapshot(kFarFuture);
+  auto it = std::find_if(s.rows.begin(), s.rows.end(), [](const RowEvent& r) { return r.discontinuity; });
+  REQUIRE(it != s.rows.end());
+  CHECK_EQ(it->order, 0);
+  CHECK(std::abs(it->row_start_pos_s - (before - 0.1)) < 0.04);
+  CHECK(s.frame.pos_s < before);
+
+  rig.player->seek_seconds(0.5);
+  rig.step(2);
+  s = rig.player->snapshot(kFarFuture);
+  it = std::find_if(s.rows.begin(), s.rows.end(), [](const RowEvent& r) { return r.discontinuity; });
+  REQUIRE(it != s.rows.end());
+  CHECK(it->row_start_pos_s > before + 0.2);
+  CHECK(it->row_start_pos_s < dur);
+}
+
+// Seeking to the end: never a row or Frame at order == num_orders.
+void test_seek_to_end() {
+  {
+    Rig rig;  // loop off: the song ends
+    rig.player->swap(load(2));
+    rig.step(5);
+    (void)rig.player->snapshot(kFarFuture);
+    rig.player->seek_seconds(100.0);
+    rig.step(5);
+    const Snapshot s = rig.player->snapshot(kFarFuture);
+    for (const auto& r : s.rows) CHECK(r.order < 2);
+    REQUIRE(s.has_frame);
+    CHECK(s.frame.order < 2);
+    CHECK(s.finished);
+  }
+  {
+    Rig rig;  // loop on: the song starts again
+    rig.player->set_loop(true);
+    rig.player->swap(load(2));
+    rig.step(5);
+    (void)rig.player->snapshot(kFarFuture);
+    rig.player->seek_seconds(100.0);
+    rig.step(3);
+    const Snapshot s = rig.player->snapshot(kFarFuture);
+    for (const auto& r : s.rows) CHECK(r.order < 2);
+    auto it = std::find_if(s.rows.begin(), s.rows.end(), [](const RowEvent& r) { return r.discontinuity; });
+    REQUIRE(it != s.rows.end());
+    CHECK_EQ(it->order, 0);
+    CHECK_EQ(it->row, 0);
+    CHECK(!s.finished);
+    CHECK(s.frame.order < 2);
+  }
+}
+
 void test_mute_solo() {
   Rig rig;
   rig.player->set_loop(true);
@@ -482,9 +602,11 @@ void test_volume() {
   CHECK_EQ(b.player->volume(), 1.0f);
 }
 
-// libopenmpt allocates once per song loop (RowVisitor::Initialize), so the
+// Known exception (documented in player.hpp, to be accepted by the
+// maintainer): libopenmpt allocates once per song loop
+// (RowVisitor::Initialize), so this test does not cover the loop point. The
 // song is long enough (16 orders, ~10 s, ~470 buffers) that the 220 buffers
-// below never reach the loop point.
+// below never reach it.
 void test_no_allocation() {
   Rig rig;
   rig.player->set_loop(true);
@@ -512,6 +634,9 @@ int main() {
   test_latency();
   test_seek_order();
   test_seek_seconds();
+  test_loop_then_loop_off();
+  test_seek_after_loop();
+  test_seek_to_end();
   test_mute_solo();
   test_finished();
   test_pause();

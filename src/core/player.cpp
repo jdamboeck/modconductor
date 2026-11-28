@@ -11,8 +11,26 @@ namespace {
 // Upper bound of RowEvents one buffer can produce (one per sub-block + the start row).
 constexpr int kMaxRowsPerBuffer = 64;
 
+// A backward (order,row) jump this close to the song duration (or past it) is
+// the song's end: libopenmpt jumped to its restart position. An in-song jump
+// (pattern loop, Bxx/Dxx back) always leaves at least the rows after its
+// target to play, so it happens earlier.
+constexpr double kWrapToleranceS = 0.05;
+
 PlayerClock::duration seconds(double s) {
   return std::chrono::duration_cast<PlayerClock::duration>(std::chrono::duration<double>(s));
+}
+
+// Song time at the start of (order,row); 0 when libopenmpt cannot tell.
+double song_time_at(openmpt::module_ext& m, int order, int row) {
+  if (order == 0 && row == 0) return 0.0;
+#if OPENMPT_API_VERSION_AT_LEAST(0, 8, 0)
+  const double t = m.get_time_at_position(order, row);
+  if (std::isfinite(t) && t >= 0.0) return t;
+#else
+  (void)m;
+#endif
+  return 0.0;
 }
 
 }  // namespace
@@ -70,6 +88,14 @@ void Player::swap(std::unique_ptr<LoadedSong> next) {
   const std::uint64_t gen = generation_ + 1;
   {
     std::lock_guard<std::mutex> lk(graph_mutex_);  // held only for the exchange
+    {
+      // Cleared under the graph lock: the audio thread cannot publish rows of
+      // the new generation before it takes that lock.
+      std::lock_guard<std::mutex> rk(ring_mutex_);
+      frames_.clear();
+      rows_.clear();
+      end_ = EndState{};
+    }
     song_.swap(next);
     audio_gen_ = gen;
     audio_paused_ = false;
@@ -82,14 +108,10 @@ void Player::swap(std::unique_ptr<LoadedSong> next) {
     row_start_pos_ = 0;
     last_pattern_ = 0;
     in_tail_ = false;
+    pos_offset_ = 0;
+    end_at_start_ = false;
     audio_mute_.reset();
     pan_hold_.fill(0.5f);
-  }
-  {
-    std::lock_guard<std::mutex> lk(ring_mutex_);
-    frames_.clear();
-    rows_.clear();
-    end_ = EndState{};
   }
   generation_ = gen;
   paused_ = false;
@@ -203,6 +225,30 @@ void Player::solo(const std::vector<int>& chs) {
 
 // --- audio thread ----------------------------------------------------------
 
+double Player::song_pos(openmpt::module_ext& m) const { return m.get_position_seconds() - pos_offset_; }
+
+void Player::seeked(openmpt::module_ext& m) {
+  pos_offset_ = 0;
+  end_at_start_ = false;  // libopenmpt's position is song time again after a seek
+  in_tail_ = false;
+  end_dirty_ = true;
+  const int order = m.get_current_order();
+  if (order >= 0 && order < m.get_num_orders()) {
+    audio_ended_ = false;
+    pending_start_ = true;
+    return;
+  }
+  // The seek landed on the song end (libopenmpt reports order == num_orders).
+  if (audio_loop_) {
+    m.set_position_order_row(0, 0);
+    audio_ended_ = false;
+    pending_start_ = true;
+  } else {
+    audio_ended_ = true;
+    end_at_start_ = true;  // the end is heard at the start of the next buffer
+  }
+}
+
 void Player::drain_commands() {
   Command c;
   while (commands_.try_pop(c)) {
@@ -216,19 +262,15 @@ void Player::drain_commands() {
         case CmdType::SeekOrder:
           if (m != nullptr && c.value >= 0 && c.value < m->get_num_orders()) {
             m->set_position_order_row(c.value, 0);
-            audio_ended_ = false;
-            end_dirty_ = true;
-            pending_start_ = true;
+            seeked(*m);
           }
           break;
         case CmdType::SeekSeconds:
           if (m != nullptr) {
-            const double dur = std::max(0.0, m->get_duration_seconds());
-            const double target = std::clamp(m->get_position_seconds() + c.seconds, 0.0, dur);
+            const double dur = std::max(0.0, song_->duration_s);
+            const double target = std::clamp(song_pos(*m) + c.seconds, 0.0, dur);
             m->set_position_seconds(target);
-            audio_ended_ = false;
-            end_dirty_ = true;
-            pending_start_ = true;
+            seeked(*m);
           }
           break;
         case CmdType::SetLoop:
@@ -237,9 +279,7 @@ void Player::drain_commands() {
             m->set_repeat_count(c.flag ? -1 : 0);
             if (c.flag && (audio_ended_ || in_tail_)) {  // the song already ended: start it again
               m->set_position_order_row(0, 0);
-              audio_ended_ = false;
-              end_dirty_ = true;
-              pending_start_ = true;
+              seeked(*m);
             }
           }
           break;
@@ -258,19 +298,25 @@ void Player::drain_commands() {
   }
 }
 
-void Player::note_row(int offset, double row_start, PendingRow* rows, int& nrows, int cap) {
+void Player::note_row(int offset, double row_start_raw, PendingRow* rows, int& nrows, int cap) {
   openmpt::module_ext& m = *song_->module;
   const int order = m.get_current_order();
   const int row = m.get_current_row();
+  if (order < 0 || order >= m.get_num_orders()) return;  // at the song end: not a row
   const bool start = pending_start_;
   if (!start) {
     if (in_tail_ || (order == last_order_ && row == last_row_)) return;
     const bool backward = order < last_order_ || (order == last_order_ && row < last_row_);
-    if (!audio_loop_ && backward && m.get_position_seconds() > song_->duration_s) {
-      in_tail_ = true;  // libopenmpt rewound to its restart point while rendering the tail
-      return;
+    if (backward && song_pos(m) >= song_->duration_s - kWrapToleranceS) {
+      if (!audio_loop_) {
+        in_tail_ = true;  // libopenmpt rewound to its restart point while rendering the tail
+        return;
+      }
+      // The song looped: libopenmpt's position keeps counting, so rebase it.
+      pos_offset_ = row_start_raw - song_time_at(m, order, row);
     }
   }
+  const double row_start = std::max(0.0, row_start_raw - pos_offset_);
   pending_start_ = false;
   in_tail_ = false;
   last_order_ = order;
@@ -322,9 +368,10 @@ int Player::render(float* out, int frames, Frame& f, PendingRow* rows, int& nrow
 #else
   f.tempo = m.get_current_tempo();
 #endif
-  f.pos_s = m.get_position_seconds();
+  f.pos_s = std::clamp(song_pos(m), 0.0, std::max(0.0, song_->duration_s));
   f.row_start_pos_s = row_start_pos_;
-  if (in_tail_ || end_offset >= 0) {  // past the end the module reports its restart position
+  const bool off_song = f.order < 0 || f.order >= m.get_num_orders();
+  if (in_tail_ || end_offset >= 0 || off_song) {  // past the end the module reports its restart position
     f.order = last_order_;
     f.pattern = last_pattern_;
     f.row = last_row_;
@@ -390,6 +437,10 @@ void Player::audio_main() {
       std::unique_lock<std::mutex> lk(graph_mutex_, std::try_to_lock);
       if (lk.owns_lock()) {
         drain_commands();
+        if (end_at_start_) {
+          end_offset = 0;
+          end_at_start_ = false;
+        }
         if (song_ && song_->module && !audio_paused_ && !audio_ended_) {
           try {
             end_offset = render(buffer_.data(), frames, frame, rows, nrows);
