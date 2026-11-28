@@ -54,7 +54,7 @@ class Session {
   bool has_filter() const { return static_cast<bool>(filter_); }
   const std::vector<TrackId>& visible() const { return visible_; }
   std::optional<std::size_t> visible_index(TrackId id) const;
-  TabCounts counts() const;
+  const TabCounts& counts() const { return counts_; }  // cached, updated with visible()
 
   // The playlist (non-removed tracks) in order.
   const std::vector<TrackId>& playlist() const { return list_; }
@@ -103,6 +103,7 @@ class Session {
   };
 
   std::optional<std::size_t> list_index(TrackId id) const;
+  bool list_less(TrackId a, TrackId b) const;  // list_ order: track_less, then id
   void rebuild_visible();
   std::optional<TrackId> step(int dir);
 
@@ -113,6 +114,7 @@ class Session {
   std::vector<TrackId> list_;
   std::vector<TrackId> visible_;
   std::vector<Removed> undo_;
+  TabCounts counts_;
 
   PlaylistTab tab_ = PlaylistTab::All;
   Filter filter_;
@@ -121,7 +123,6 @@ class Session {
   std::size_t selected_pos_ = 0;  // last known index, for clamping
 
   std::optional<TrackId> playing_;
-  std::optional<std::size_t> removed_playing_pos_;  // set while the playing track is removed
   PlayMode mode_ = PlayMode::NextWrap;
   std::optional<std::uint64_t> finished_generation_;
 };

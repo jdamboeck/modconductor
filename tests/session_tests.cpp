@@ -254,6 +254,32 @@ int main() {
     s.undo();          // c.mod back
     CHECK(titles(s, s.playlist()) == (Names{"a.xm", "b.xm", "c.mod", "d.mod", "e.s3m", "f.it"}));
 
+    // Removing the entry right before the removed playing track, then undoing it.
+    {
+      Session u(sample_tracks());
+      const TrackId b = id_of(u, "b.xm");
+      u.set_playing(b);
+      CHECK(u.remove(b));
+      CHECK(u.remove(id_of(u, "a.xm")));
+      CHECK(u.undo());  // a.xm back before b.xm's slot
+      CHECK_EQ(u.track(*u.next())->title, std::string("c.mod"));
+      u.set_playing(b);
+      CHECK_EQ(u.track(*u.prev())->title, std::string("a.xm"));
+    }
+
+    // Same with the playing track last in the list.
+    {
+      Session u(sample_tracks());
+      const TrackId f = id_of(u, "f.it");
+      u.set_playing(f);
+      CHECK(u.remove(f));
+      CHECK(u.remove(id_of(u, "e.s3m")));
+      CHECK(u.undo());  // e.s3m back before f.it's slot
+      CHECK_EQ(u.track(*u.next())->title, std::string("a.xm"));  // wraps past f.it
+      u.set_playing(f);
+      CHECK_EQ(u.track(*u.prev())->title, std::string("e.s3m"));
+    }
+
     // Last entry removed while playing: next wraps to the first.
     Session t(sample_tracks());
     const TrackId f = id_of(t, "f.it");

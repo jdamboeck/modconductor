@@ -16,6 +16,7 @@
 #include <vector>
 
 #include <libopenmpt/libopenmpt.hpp>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "core/library.hpp"
@@ -322,6 +323,29 @@ int main() {
     struct sigaction after {};
     sigaction(SIGINT, nullptr, &after);
     CHECK(after.sa_handler == before.sa_handler);
+  }
+
+  // A second Ctrl+C restores the default handler and re-raises: run it in a
+  // child so only the child dies.
+  {
+    std::fflush(nullptr);
+    const pid_t pid = fork();
+    REQUIRE(pid >= 0);
+    if (pid == 0) {
+      struct sigaction dfl {};
+      dfl.sa_handler = SIG_DFL;
+      sigemptyset(&dfl.sa_mask);
+      sigaction(SIGINT, &dfl, nullptr);
+      ScopedSigintCancel guard;
+      std::raise(SIGINT);
+      if (!guard.cancelled()) _exit(2);
+      std::raise(SIGINT);  // must not return
+      _exit(3);
+    }
+    int status = 0;
+    REQUIRE(waitpid(pid, &status, 0) == pid);
+    CHECK(WIFSIGNALED(status));
+    CHECK(WIFSIGNALED(status) && WTERMSIG(status) == SIGINT);
   }
 
   return check::report();
