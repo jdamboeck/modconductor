@@ -105,7 +105,9 @@ modconductor_add_test(now_playing_tests   SOURCES now_playing_tests.cpp   LIBS m
 modconductor_add_test(search_tests        SOURCES search_tests.cpp        LIBS modconductor_core)
 modconductor_add_test(text_input_tests    SOURCES text_input_tests.cpp    LIBS modconductor_ui)
 modconductor_add_test(song_map_tests      SOURCES song_map_tests.cpp      LIBS modconductor_ui)
-modconductor_add_test(song_map_song_tests SOURCES song_map_song_tests.cpp LIBS modconductor_ui NEEDS_SONG)
+modconductor_add_test(song_map_song_tests SOURCES song_map_song_tests.cpp LIBS modconductor_golden NEEDS_SONG)
+target_compile_definitions(song_map_song_tests PRIVATE
+    MODCONDUCTOR_SNAPSHOT_DIR="${PROJECT_SOURCE_DIR}/docs/design/snapshots")
 modconductor_add_test(instruments_tests   SOURCES instruments_tests.cpp   LIBS modconductor_ui)
 modconductor_add_test(stage_tests         SOURCES stage_tests.cpp         LIBS modconductor_ui)
 modconductor_add_test(pulse_tests         SOURCES pulse_tests.cpp         LIBS modconductor_ui)
