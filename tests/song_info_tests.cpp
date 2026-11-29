@@ -97,6 +97,45 @@ std::vector<unsigned char> make_s3m(const std::vector<S3mFx>& fx, int norders,
   return v;
 }
 
+// A minimal XM: one channel, no instruments, `norders` orders over `npat` 64-row patterns;
+// `fx` puts an effect (type, param) on a row of a pattern.
+struct XmFx {
+  int pattern, row, effect, param;  // effect: 0xF = speed/tempo
+};
+
+std::vector<unsigned char> make_xm(const std::vector<XmFx>& fx, int norders, int npat) {
+  std::vector<unsigned char> v(60 + 276, 0);
+  std::memcpy(v.data(), "Extended Module: ", 17);
+  std::memcpy(v.data() + 17, "xm test", 7);
+  v[37] = 0x1A;
+  put16(v, 58, 0x0104);
+  put16(v, 60, 276);  // low half of the 32-bit header size
+  put16(v, 64, static_cast<unsigned>(norders));
+  put16(v, 66, 0);
+  put16(v, 68, 1);  // channels
+  put16(v, 70, static_cast<unsigned>(npat));
+  put16(v, 72, 0);  // instruments
+  put16(v, 74, 1);  // linear frequencies
+  put16(v, 76, 6);  // default speed
+  put16(v, 78, 125);
+  for (int o = 0; o < norders; ++o) v[80 + static_cast<std::size_t>(o)] = static_cast<unsigned char>(o % npat);
+  for (int p = 0; p < npat; ++p) {
+    const std::size_t at = v.size();
+    v.resize(at + 9 + 64 * 5, 0);
+    put16(v, at, 9);
+    v[at + 4] = 0;
+    put16(v, at + 5, 64);
+    put16(v, at + 7, 64 * 5);
+    for (const XmFx& f : fx)
+      if (f.pattern == p) {  // unpacked cell: note, instrument, volume, effect, param
+        const std::size_t c = at + 9 + static_cast<std::size_t>(f.row) * 5;
+        v[c + 3] = static_cast<unsigned char>(f.effect);
+        v[c + 4] = static_cast<unsigned char>(f.param);
+      }
+  }
+  return v;
+}
+
 }  // namespace
 
 int main() {
@@ -152,15 +191,54 @@ int main() {
     CHECK_EQ(si->order_start_s.size(), std::size_t(1));
   }
 
-  // F00 stops the timeline.
+  // F00 (speed 0): libopenmpt ignores it in MODs, so the timeline runs on past it, both in
+  // the middle of a song and in the last order, and matches duration_s within one row.
+  {
+    for (int where = 0; where < 2; ++where) {
+      ModuleSpec spec = base(1, {0, 1});
+      spec.patterns[where].at(5, 2) = {0, 0, 'F', 0x00};
+      const auto si = build(spec);
+      CHECK_EQ(int(si->timeline.size()), 128);
+      CHECK_EQ(si->order_first_row[1], 64);
+      const double row_s = 6 * 2.5 / 125;
+      CHECK(std::abs(si->duration_s - si->timeline_total_s) <= row_s + 1e-6);
+      CHECK(si->timeline_total_s > 15.0);
+      CHECK(si->order_start_s[1] > si->order_start_s[0]);
+    }
+  }
+
+  // F00 on every row: only the first F00 row is probed against libopenmpt (the answer is a
+  // property of the format), so this stays fast and the timeline runs the whole song.
   {
     ModuleSpec spec = base(1, {0, 1});
-    spec.patterns[0].at(5, 2) = {0, 0, 'F', 0x00};
+    for (int r = 0; r < 64; ++r) spec.patterns[0].at(r, 1) = {0, 0, 'F', 0x00};
     const auto si = build(spec);
-    CHECK_EQ(int(si->timeline.size()), 6);
-    CHECK_EQ(si->order_first_row[1], -1);
-    // the unvisited order takes the next visited start; none follows, so the total
-    CHECK(si->order_start_s[1] >= si->order_start_s[0]);
+    CHECK_EQ(int(si->timeline.size()), 128);
+    CHECK(std::abs(si->duration_s - si->timeline_total_s) <= 6 * 2.5 / 125 + 1e-6);
+  }
+
+  // F00 on the very last row of the last order: the timeline is the same length as without
+  // it and still matches duration_s. This does not independently verify the stop branch (the
+  // order loop ends here anyway, and libopenmpt 0.8 ignores F00 in MODs, so the branch is not
+  // reachable from a generated MOD or XM; libopenmpt 0.8 ignores F00 in both).
+  {
+    ModuleSpec spec = base(1, {0, 1});
+    spec.patterns[1].at(63, 0) = {0, 0, 'F', 0x00};
+    const auto si = build(spec);
+    CHECK_EQ(int(si->timeline.size()), 128);
+    CHECK(std::abs(si->duration_s - si->timeline_total_s) <= 6 * 2.5 / 125 + 1e-6);
+  }
+
+  // F00 in an XM (the format the issue names): same rule as the MOD cases, middle and last order.
+  for (int where = 0; where < 2; ++where) {
+    const auto bytes = make_xm({{where, 5, 0xF, 0}}, 2, 2);
+    openmpt::module mod(reinterpret_cast<const std::byte*>(bytes.data()), bytes.size());
+    const auto si = build_song_info(mod, nullptr);
+    CHECK_EQ(si->type, "xm");
+    CHECK(si->family == FxFamily::ModXm);
+    const double row_s = 6 * 2.5 / 125;
+    CHECK(si->timeline_total_s > 15.0);
+    CHECK(std::abs(si->duration_s - si->timeline_total_s) <= row_s + 1e-6);
   }
 
   // Position jump: forward continues, backward ends the timeline.

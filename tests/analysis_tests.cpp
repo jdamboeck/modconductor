@@ -90,12 +90,13 @@ int main() {
     }
   }
 
-  // Timeline estimate formats as 3:00 (fmtTime floors to whole seconds).
+  // Timeline total formats as 3:12 (fmtTime floors to whole seconds).
   const int secs = static_cast<int>(std::floor(si->timeline_total_s));
   char buf[16];
   std::snprintf(buf, sizeof buf, "%d:%02d", secs / 60, secs % 60);
-  CHECK_EQ(std::string(buf), "3:00");
-  CHECK(std::abs(si->duration_s - si->timeline_total_s) < 15.0);  // sanity only; deviation from #4 (10 s): libopenmpt reports 192.8 s vs the 180.2 s timeline here
+  CHECK_EQ(std::string(buf), "3:12");  // was 3:00 (180 s) before #49 extended the timeline to libopenmpt's end
+  // libopenmpt plays on past the F00 in order 15, so the timeline covers the whole song (#49).
+  CHECK(std::abs(si->duration_s - si->timeline_total_s) < 1.0);
 
   // order_start_s: one per order, non-decreasing, first at 0.
   REQUIRE(si->order_start_s.size() == 16);
