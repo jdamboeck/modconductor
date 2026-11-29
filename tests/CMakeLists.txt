@@ -27,9 +27,36 @@ endfunction()
 # --- Infrastructure --------------------------------------------------------
 modconductor_add_test(support_tests SOURCES support_tests.cpp LIBS modconductor_core)
 
-add_test(NAME cli_smoke COMMAND modconductor --version)
-set_tests_properties(cli_smoke PROPERTIES
+# --- CLI (0.8) -------------------------------------------------------------
+modconductor_add_test(cli_tests SOURCES cli_tests.cpp LIBS modconductor_core)
+
+add_test(NAME cli_smoke_version COMMAND modconductor --version)
+set_tests_properties(cli_smoke_version PROPERTIES
     PASS_REGULAR_EXPRESSION "^modconductor ${PROJECT_VERSION}")
+
+# modconductor_add_cli_smoke(<name> CODE <exit> REGEX <stdout+stderr regex> [EMPTY_DIR] ARGS ...)
+# Runs the executable via tests/cli_smoke.cmake, which checks the exit code and
+# the output. EMPTY_DIR appends a fresh empty directory to the arguments. The
+# config directory points into the build tree, so no user settings are touched.
+function(modconductor_add_cli_smoke name)
+    cmake_parse_arguments(S "EMPTY_DIR" "CODE;REGEX" "ARGS" ${ARGN})
+    string(REPLACE ";" "|" _args "${S_ARGS}")
+    add_test(NAME ${name}
+        COMMAND ${CMAKE_COMMAND}
+            -DEXE=$<TARGET_FILE:modconductor>
+            "-DARGS=${_args}"
+            -DEXPECT_CODE=${S_CODE}
+            "-DEXPECT_REGEX=${S_REGEX}"
+            -DEMPTY_DIR=${S_EMPTY_DIR}
+            -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/${name}.work
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cli_smoke.cmake)
+endfunction()
+
+# Runs on CI without an audio device: the scan comes first and exits 1.
+modconductor_add_cli_smoke(cli_smoke_empty EMPTY_DIR CODE 1 REGEX "no modules found")
+modconductor_add_cli_smoke(cli_smoke_help CODE 0 REGEX "usage: modconductor" ARGS --help)
+modconductor_add_cli_smoke(cli_smoke_unknown CODE 2
+    REGEX "unknown option '--frobnicate'.*usage: modconductor" ARGS --frobnicate)
 
 get_target_property(_core_links modconductor_core LINK_LIBRARIES)
 string(REPLACE ";" "|" _core_links "${_core_links}")

@@ -10,18 +10,35 @@ envelope art; FTXUI handles terminal input and output.
 
 The project is in the **M0 rebuild**: the repository has been restructured into the
 `modconductor_core`, `modconductor_audio` and `modconductor_ui` libraries, the legacy UIs are
-gone, and the core is being rewritten. The current binary is a placeholder that only answers
-`--version` and `--help`. See the milestones and the pinned "Roadmap" issue for progress.
+gone, and the core is being rewritten. Until the Conductor UI lands (M1), the binary runs a
+temporary minimal player. See the milestones and the pinned "Roadmap" issue for progress.
 
-## Usage (target)
+## Run
 
 ```sh
 modconductor [--no-recursive] [FILE|DIR]...
+modconductor --help | --version
 ```
 
 Files and directories from the arguments (or the current directory) are scanned recursively
-into the playlist; `--no-recursive` turns that off. Settings and favourites live in
-`~/.config/modconductor/`.
+into the playlist before playback starts; `--no-recursive` scans only the top level. Ctrl+C
+during the scan continues with what was found so far. Unreadable files are skipped and
+counted. When the first argument is a file, that file plays first; otherwise the first track
+of the playlist does. When a song ends, the next one starts, wrapping after the last.
+
+The volume (`config`) and favourites (`favorites`) live in `$XDG_CONFIG_HOME/modconductor/`,
+else `~/.config/modconductor/`.
+
+Keys of the temporary minimal player (replaced by the Conductor in M1):
+
+| Key    | Action                              |
+| ------ | ----------------------------------- |
+| Space  | pause / resume                      |
+| `n`    | next track (wraps after the last)   |
+| `q`    | quit (Ctrl+C also quits)            |
+
+Exit codes: 0 on a normal quit, 1 when no modules are found, the audio output cannot be
+opened or no track can be loaded, 2 for an unknown option.
 
 ## Dependencies
 

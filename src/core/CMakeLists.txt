@@ -10,6 +10,7 @@ add_library(modconductor_core STATIC
     library.cpp
     session.cpp
     settings.cpp
+    cli_args.cpp
 )
 target_include_directories(modconductor_core PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(modconductor_core
