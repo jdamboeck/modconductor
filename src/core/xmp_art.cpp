@@ -95,6 +95,8 @@ std::shared_ptr<const InstrumentArt> extract_instrument_art(std::span<const std:
         const int sid = xi.sub[0].sid;
         if (sid < 0 || sid >= mod->smp || mod->xxs == nullptr) continue;
         const xmp_sample& s = mod->xxs[sid];
+        // No sample data (S3M AdLib patches, unloadable samples): keep the compact row.
+        if (s.data == nullptr || s.len <= 0) continue;
         e.has_art = true;
         e.sample_name = trim(s.name);
         if (e.sample_name.empty()) e.sample_name = trim(xi.name);  // MOD/S3M keep names on the instrument
