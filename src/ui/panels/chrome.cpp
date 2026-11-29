@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <memory>
 #include <string>
 
 #include "core/cli_args.hpp"
@@ -33,14 +34,21 @@ struct HeaderInfo {
   bool any = false;
 };
 
-// SongInfo strings come from module metadata and may hold control bytes (ESC,
-// newline) or invalid UTF-8; the grid would emit them verbatim.
+// SongInfo and Track strings come from module metadata or file names and may
+// hold control bytes (ESC, newline) or invalid UTF-8; the grid would emit them
+// verbatim.
 std::string safe(std::string_view raw) { return clean_title(sanitize_utf8(raw)); }
 
-HeaderInfo headerInfo(const FrameModel& m) {
-  HeaderInfo h;
+// The track whose data backs the header: the one whose song is swapped in, or
+// the playing track while no song is shown yet.
+const Track* headerTrack(const FrameModel& m) {
+  if (m.shown) return m.session.track(*m.shown);
+  return m.session.playingTrack();
+}
+
+void buildHeaderInfo(const FrameModel& m, const Track* t, HeaderInfo& h) {
   const SongInfo* s = m.song.get();
-  const Track* t = m.session.playingTrack();
+  h = HeaderInfo{};
   h.any = s != nullptr || t != nullptr;
   if (s) {
     h.title = safe(s->title);
@@ -53,12 +61,41 @@ HeaderInfo headerInfo(const FrameModel& m) {
     h.norders = s->norders;
   }
   if (t) {
-    if (h.title.empty()) h.title = t->title;
-    if (h.artist.empty()) h.artist = t->artist;
-    if (h.type.empty()) h.type = t->type;
+    if (h.title.empty()) h.title = safe(t->title);
+    if (h.artist.empty()) h.artist = safe(t->artist);
+    if (h.type.empty()) h.type = safe(t->type);
     if (h.nch <= 0) h.nch = t->nch;
   }
-  return h;
+}
+
+// Sanitizing allocates, so the result is cached until the song object or the
+// fallback track's raw strings change; steady-state frames only compare.
+const HeaderInfo& headerInfo(const FrameModel& m) {
+  struct Cache {
+    std::weak_ptr<const SongInfo> song;  // keeps the control block, so an address cannot be reused
+    bool valid = false, hasSong = false, hasTrack = false;
+    std::string title, artist, type;
+    int nch = 0;
+    HeaderInfo info;
+  };
+  thread_local Cache c;
+  const Track* t = headerTrack(m);
+  bool hit = c.valid && c.hasSong == (m.song != nullptr) && c.hasTrack == (t != nullptr);
+  if (hit && m.song) hit = !c.song.owner_before(m.song) && !m.song.owner_before(c.song);
+  if (hit && t) hit = c.title == t->title && c.artist == t->artist && c.type == t->type && c.nch == t->nch;
+  if (hit) return c.info;
+  buildHeaderInfo(m, t, c.info);
+  c.song = m.song;
+  c.hasSong = m.song != nullptr;
+  c.hasTrack = t != nullptr;
+  if (t) {
+    c.title = t->title;
+    c.artist = t->artist;
+    c.type = t->type;
+    c.nch = t->nch;
+  }
+  c.valid = true;
+  return c.info;
 }
 
 // Reused across frames so the steady state does not allocate.
@@ -84,7 +121,7 @@ constexpr KeyHint kEscClear{"esc", "clear"};
 
 double songTotal(const FrameModel& m) {
   if (m.song && finitePos(m.song->duration_s)) return m.song->duration_s;
-  if (const Track* t = m.session.playingTrack(); t && finitePos(t->duration_s)) return t->duration_s;
+  if (const Track* t = headerTrack(m); t && finitePos(t->duration_s)) return t->duration_s;
   return 0;
 }
 
@@ -125,7 +162,7 @@ void drawHeader(CellGrid& g, const FrameModel& m, std::vector<Hit>& hits) {
   g.fill(0, 0, W, 1, U' ', pal::fg, pal::head);
   g.text(0, 0, kBrand, pal::bg, pal::acc);
 
-  const HeaderInfo h = headerInfo(m);
+  const HeaderInfo& h = headerInfo(m);
   if (!h.any) return;
   const int reserve = W >= 150 ? 76 : 12;
   int x = kTitleX;
@@ -148,13 +185,16 @@ void drawHeader(CellGrid& g, const FrameModel& m, std::vector<Hit>& hits) {
   const int bx = W - 10;
   const bool paused = m.snap.paused;
   g.text(bx, 0, paused ? "[ >  ]" : "[ || ]", pal::hi, pal::head);
+  // Hit only where the button is drawn: clip to the grid.
+  const int hx0 = std::max(bx, 0);
+  const int hx1 = std::min(bx + 6, W);
   Hit pause;
-  pause.r = Rect{bx, 0, 6, 1};
+  pause.r = Rect{hx0, 0, hx1 - hx0, 1};
   pause.owner = PanelId::Chrome;
   pause.action.kind = Action::Kind::TogglePause;
   pause.action.owner = PanelId::Chrome;
   pause.action.code = kChromePause;
-  hits.push_back(pause);
+  if (pause.r.w > 0) hits.push_back(pause);
 
   if (W >= 150) {
     const Frame& f = m.snap.frame;
@@ -172,7 +212,7 @@ TransportGeom drawTransport(CellGrid& g, const FrameModel& m, std::vector<Hit>& 
   const int W = g.width(), H = g.height();
   const int y = H - 2;
   if (y <= 0 || W <= 0) return t;  // the row would be the header, or does not exist
-  if (!m.song && !m.session.playingTrack()) return t;
+  if (!m.song && !headerTrack(m)) return t;
 
   const double total = songTotal(m);
   const double pos = m.snap.has_frame ? m.snap.frame.pos_s : 0.0;

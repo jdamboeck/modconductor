@@ -431,11 +431,74 @@ void hintTests() {
   }
 }
 
+
+// Track fallback strings are sanitized; a loading track does not mix into the
+// shown song; the pause hit is clipped to the grid.
+void fallbackAndHitTests() {
+  auto mk = [](const char* title, const char* artist) {
+    Track t;
+    t.title = title;
+    t.artist = artist;
+    t.type = "xm";
+    t.path = "/m/x.xm";
+    t.nch = 4;
+    t.duration_s = 60;
+    return t;
+  };
+  {
+    Session sess({mk("evil\x1b[2Jtitle", "a\rb")}, {});
+    sess.set_playing(0);
+    FrameModel m;
+    m.session = SessionView(&sess);
+    m.layout = computeLayout(120, 40, 4);
+    CellGrid g(120, 40);
+    drawFrame(g, m);
+    const std::string out = g.toString();
+    CHECK(out.find('\x1b') == std::string::npos);
+    CHECK(out.find('\r') == std::string::npos);
+    CHECK(out.find("evil") != std::string::npos);
+  }
+  {
+    // Song A (no artist) is shown while track B (artist "bee") is loading.
+    Session sess({mk("A", ""), mk("B", "bee")}, {});
+    FrameModel m;
+    m.session = SessionView(&sess);
+    auto s = std::make_shared<SongInfo>();
+    s->title = "A";
+    m.song = s;
+    m.snap.has_song = true;
+    m.layout = computeLayout(120, 40, 4);
+    TrackId a = 0, b = 0;
+    for (TrackId id : sess.playlist()) (sess.track(id)->title == "A" ? a : b) = id;
+    sess.set_playing(b);
+    m.shown = a;
+    CellGrid g(120, 40);
+    drawFrame(g, m);
+    CHECK(g.toString().find("bee") == std::string::npos);
+    m.shown = b;
+    drawFrame(g, m);
+    CHECK(g.toString().find("bee") != std::string::npos);
+  }
+  for (int w : {1, 5, 9, 10, 12, 16}) {
+    FrameModel m;
+    auto s = std::make_shared<SongInfo>();
+    s->title = "t";
+    m.song = s;
+    m.snap.has_song = true;
+    m.layout = computeLayout(w, 10, 4);
+    CellGrid g(w, 10);
+    std::vector<Hit> hits;
+    drawHeader(g, m, hits);
+    for (const Hit& h : hits) CHECK(h.r.w > 0 && h.r.x >= 0 && h.r.x + h.r.w <= w);
+  }
+}
+
 }  // namespace
 
 int main() {
   headerTests();
   transportTests();
   hintTests();
+  fallbackAndHitTests();
   return check::report();
 }

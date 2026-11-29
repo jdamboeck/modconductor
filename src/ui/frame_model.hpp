@@ -116,6 +116,10 @@ struct FrameModel {
   std::shared_ptr<const InstrumentArt> art;   // may be null
   const LiveTracker* live = nullptr;          // may be null (1.4)
   SessionView session;
+  // Track whose song is swapped into the player (set by the app on swap). While a
+  // load is in flight the session already points at the new track, so the chrome
+  // falls back to this one; unset = use the playing track.
+  std::optional<TrackId> shown;
   UiState ui;
   Layout layout;                              // computeLayout for this frame
   TimePoint now{};

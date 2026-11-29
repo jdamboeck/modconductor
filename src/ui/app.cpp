@@ -185,6 +185,7 @@ class App final : public Commands {
     }
     if (song) {
       player_.swap(std::move(song));  // the old song is freed here, on the main thread
+      model_.shown = loading_;
       failures_ = 0;
       return;
     }
