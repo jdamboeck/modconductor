@@ -43,7 +43,9 @@ class Settings {
   double volume() const { return volume_; }
   void set_volume(double v);
 
-  // Raw key access (volume is also stored as a key).
+  // Raw key access (volume is also stored as a key). set() ignores keys that are
+  // empty, start with '#', or contain '=' or control bytes (line breaks
+  // included); line breaks in values become spaces.
   std::optional<std::string> get(std::string_view key) const;
   void set(std::string_view key, std::string_view value);
   const std::map<std::string, std::string, std::less<>>& values() const { return values_; }

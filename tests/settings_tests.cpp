@@ -124,6 +124,29 @@ int main() {
     CHECK(!has_tmp_files(dir));
   }
 
+  // --- keys with line breaks or '=' are rejected; values have line breaks replaced ----
+  {
+    write_text(dir / "config", "volume=0.25\n");
+    Settings s = Settings::load();
+    s.set("x\nvolume", "0.9");
+    s.set("y\rvolume", "0.9");
+    s.set("a=b", "1");
+    s.set("ctl\x01key", "1");
+    s.set("ok.key", "line1\nvolume=0.9\rmore");
+    CHECK(!s.get("x\nvolume"));
+    CHECK(!s.get("y\rvolume"));
+    CHECK(!s.get("a=b"));
+    CHECK(!s.get("ctl\x01key"));
+    CHECK(s.get("ok.key") == std::optional<std::string>("line1 volume=0.9 more"));
+    CHECK(s.save_config());
+    Settings t = Settings::load();
+    CHECK_EQ(t.volume(), 0.25);
+    CHECK(t.get("ok.key") == std::optional<std::string>("line1 volume=0.9 more"));
+    CHECK(!t.get("x"));
+    CHECK(!t.get("y"));
+    CHECK(!t.get("a"));
+  }
+
   // --- favourites -------------------------------------------------------------------------
   {
     Settings s = Settings::load();

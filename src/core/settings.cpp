@@ -145,6 +145,12 @@ std::optional<std::string> Settings::get(std::string_view key) const {
 void Settings::set(std::string_view key, std::string_view value) {
   key = trim(key);
   if (key.empty() || key.find('=') != std::string_view::npos || key.front() == '#') return;
+  // A line break (or any other control byte) in a key would split it across
+  // lines in the config file and could override another key on reload.
+  for (char c : key) {
+    const auto u = static_cast<unsigned char>(c);
+    if (u < 0x20 || u == 0x7F) return;
+  }
   if (key == kVolumeKey) {
     set_volume(parse_volume(value, volume_));
     return;

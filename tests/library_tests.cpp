@@ -324,6 +324,24 @@ int main() {
     CHECK_EQ(out, std::string("\r\x1b[Kscanning 1/1 · /x/a?]0;t??b?c?.mod"));
   }
 
+  // C1 controls (U+0080..U+009F, UTF-8 C2 80..C2 9F) are replaced too; other
+  // non-ASCII text such as U+00A0 and "é" is kept.
+  {
+    std::FILE* f = std::tmpfile();
+    REQUIRE(f != nullptr);
+    {
+      ScanProgressPrinter p(f, true, 80);
+      p.update(1, 1, std::string("/x/a\xC2\x9B" "2Jb\xC2\x9D" "0;t\xC2\x80\xC2\x9F\xC2\xA0\xC3\xA9.mod"));
+    }
+    std::fflush(f);
+    std::rewind(f);
+    std::string out;
+    int c;
+    while ((c = std::fgetc(f)) != EOF) out.push_back(static_cast<char>(c));
+    std::fclose(f);
+    CHECK_EQ(out, std::string("\r\x1b[Kscanning 1/1 · /x/a?2Jb?0;t??\xC2\xA0\xC3\xA9.mod"));
+  }
+
   // --- SIGINT helper ----------------------------------------------------------------
   {
     struct sigaction before {};

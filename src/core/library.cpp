@@ -294,14 +294,26 @@ std::size_t terminal_width(std::FILE* out) {
   return 80;
 }
 
-// Replaces C0 control bytes and DEL with '?', so a file name cannot break the
-// single-line progress or send escape sequences to the terminal.
-std::string printable_path(std::string s) {
-  for (char& c : s) {
-    const auto u = static_cast<unsigned char>(c);
-    if (u < 0x20 || u == 0x7F) c = '?';
+// Replaces C0 control bytes, DEL and C1 controls (U+0080..U+009F, UTF-8
+// C2 80..C2 9F) with '?', so a file name cannot break the single-line progress
+// or send escape sequences (C1 CSI/OSC included) to the terminal.
+std::string printable_path(const std::string& s) {
+  std::string out;
+  out.reserve(s.size());
+  for (std::size_t i = 0; i < s.size(); ++i) {
+    const auto u = static_cast<unsigned char>(s[i]);
+    if (u < 0x20 || u == 0x7F) {
+      out.push_back('?');
+    } else if (u == 0xC2 && i + 1 < s.size() &&
+               static_cast<unsigned char>(s[i + 1]) >= 0x80 &&
+               static_cast<unsigned char>(s[i + 1]) <= 0x9F) {
+      out.push_back('?');
+      ++i;
+    } else {
+      out.push_back(s[i]);
+    }
   }
-  return s;
+  return out;
 }
 
 // Byte-truncates from the left, keeping the tail of the path ("…/dir/file.xm"),
