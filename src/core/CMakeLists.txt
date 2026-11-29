@@ -11,6 +11,7 @@ add_library(modconductor_core STATIC
     session.cpp
     settings.cpp
     cli_args.cpp
+    search.cpp  # 1.3 stub; 2.3 fills it
 )
 target_include_directories(modconductor_core PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(modconductor_core

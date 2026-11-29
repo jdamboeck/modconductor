@@ -1,6 +1,5 @@
 // modconductor entry point: arguments -> library scan -> Settings -> Session
-// -> Player -> the app. Until ConductorApp lands (1.3), the app is the
-// temporary minimal player in minimal_app.cpp.
+// -> Player -> ConductorApp::run.
 //
 // Order matters: the scan runs before audio or the terminal is opened, so its
 // stderr progress line is visible and "no modules found" never touches
@@ -23,7 +22,7 @@
 #include "core/player.hpp"
 #include "core/session.hpp"
 #include "core/settings.hpp"
-#include "minimal_app.hpp"
+#include "ui/app.hpp"
 
 #ifndef MODCONDUCTOR_VERSION
 #define MODCONDUCTOR_VERSION "0.0.0"
@@ -112,14 +111,13 @@ int main(int argc, char** argv) {
   }
   player->set_volume(static_cast<float>(settings.volume()));
 
-  // 7. + 8. Start the first track and run the minimal app.
-  const MinimalAppResult result = run_minimal_app(*player, session, *first);
+  // 7. + 8. Start the first track and run the Conductor. It saves the volume
+  // and favourites through Settings when it quits.
+  const ui::AppResult result = ui::ConductorApp::run(*player, session, settings, *first);
 
-  // 9. Save settings and shut down: free the song on this thread, then stop
-  // the audio thread, close the stream and terminate PortAudio.
-  settings.set_volume(player->volume());
-  settings.set_favorites(session.favourite_paths());
-  if (!settings.save()) std::fprintf(stderr, "modconductor: could not save settings\n");
+  // 9. Shut down: free the song on this thread, then stop the audio thread,
+  // close the stream and terminate PortAudio.
+  if (!result.settings_saved) std::fprintf(stderr, "modconductor: could not save settings\n");
   player->swap(nullptr);
   player.reset();
 
