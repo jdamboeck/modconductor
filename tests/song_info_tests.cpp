@@ -168,8 +168,21 @@ int main() {
     }
   }
 
-  // F00 on the very last row of the last order: libopenmpt has no later position, so the
-  // timeline stops there (same length as without it) and still matches duration_s.
+  // F00 on every row: only the first F00 row is probed against libopenmpt (the answer is a
+  // property of the format), so this stays fast and the timeline runs the whole song.
+  {
+    ModuleSpec spec = base(1, {0, 1});
+    for (int r = 0; r < 64; ++r) spec.patterns[0].at(r, 1) = {0, 0, 'F', 0x00};
+    const auto si = build(spec);
+    CHECK_EQ(int(si->timeline.size()), 128);
+    CHECK(std::abs(si->duration_s - si->timeline_total_s) <= 6 * 2.5 / 125 + 1e-6);
+  }
+
+  // F00 on the very last row of the last order: the timeline is the same length as without
+  // it and still matches duration_s. This does not independently verify the stop branch (the
+  // order loop ends here anyway, and libopenmpt 0.8 ignores F00 in MODs, so the branch is not
+  // reachable from a generated MOD); only the MOD family is generated here (make_module has
+  // no XM), XM is covered by the song-gated analysis tests.
   {
     ModuleSpec spec = base(1, {0, 1});
     spec.patterns[1].at(63, 0) = {0, 0, 'F', 0x00};

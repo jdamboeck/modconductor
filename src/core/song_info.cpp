@@ -193,6 +193,7 @@ std::shared_ptr<const SongInfo> build_song_info(openmpt::module& mod, const Inst
   double t = 0;
   int start = 0;
   bool stop = false;
+  bool speed0_ignored = false;  // libopenmpt ran past an F00 row once: skip the probes after that
   for (int o = 0; o < norders; ++o) s.order_pattern[static_cast<std::size_t>(o)] = mod.get_order_pattern(o);
   for (int o = 0; o < norders && !stop; ++o) {
     if (mod.is_order_stop_entry(o)) break;
@@ -231,12 +232,13 @@ std::shared_ptr<const SongInfo> build_song_info(openmpt::module& mod, const Inst
       // S3M/IT A00. So the timeline stops only if libopenmpt itself has nothing after this
       // row: the next position (next row, or row 0 of the next order) is unreachable
       // (time -1) or not later than this row. Rows that also break or jump keep their own rule.
-      if (speed0 && brk < 0 && jump < 0) {
+      if (speed0 && !speed0_ignored && brk < 0 && jump < 0) {
         const bool last_row = r + 1 >= pat.rows;
         const double here = mod.get_time_at_position(o, r);
         const double next = last_row ? mod.get_time_at_position(o + 1, 0)
                                      : mod.get_time_at_position(o, r + 1);
         if (here >= 0 && (next < 0 || next <= here)) stop = true;
+        else if (here >= 0) speed0_ignored = true;  // a property of the format, not of the row
       }
       TimelineRow row;
       row.order = o;
