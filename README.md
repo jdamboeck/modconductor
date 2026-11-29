@@ -10,8 +10,8 @@ envelope art; FTXUI handles terminal input and output.
 
 The project is in the **M0 rebuild**: the repository has been restructured into the
 `modconductor_core`, `modconductor_audio` and `modconductor_ui` libraries, the legacy UIs are
-gone, and the core is being rewritten. Until the Conductor UI lands (M1), the binary runs a
-temporary minimal player. See the milestones and the pinned "Roadmap" issue for progress.
+gone, and the core is being rewritten. The Conductor UI skeleton (M1) is in place; its panels
+are filled in M2-M5. See the milestones and the pinned "Roadmap" issue for progress.
 
 ## Run
 
@@ -29,13 +29,19 @@ of the playlist does. When a song ends, the next one starts, wrapping after the 
 The volume (`config`) and favourites (`favorites`) live in `$XDG_CONFIG_HOME/modconductor/`,
 else `~/.config/modconductor/`.
 
-Keys of the temporary minimal player (replaced by the Conductor in M1):
+Global keys of the Conductor (the focused panel adds its own, shown in the bottom row):
 
-| Key    | Action                              |
-| ------ | ----------------------------------- |
-| Space  | pause / resume                      |
-| `n`    | next track (wraps after the last)   |
-| `q`    | quit (Ctrl+C also quits)            |
+| Key                 | Action                                        |
+| ------------------- | --------------------------------------------- |
+| Space               | pause / resume (or click the play button)    |
+| Tab / Shift+Tab     | focus playlist / song map                     |
+| Shift+Up / Down     | volume (also `+` / `-`)                       |
+| Shift+Left / Right  | seek -5 s / +5 s (also `<` / `>`)             |
+| `/`                 | search the playlist (Enter keeps, Esc clears) |
+| `r`                 | loop the current song                         |
+| `q`                 | quit (Ctrl+C also quits)                      |
+
+Click an order on the seek bar to jump to it, or drag along it to seek.
 
 Exit codes: 0 on a normal quit, 1 when no modules are found, the audio output cannot be
 opened or no track can be loaded, 2 for an unknown option.

@@ -1,0 +1,264 @@
+// ConductorApp: frame loop, song loading, Commands over Player/Session, and
+// the FTXUI terminal I/O. See app.hpp.
+
+#include "ui/app.hpp"
+
+#include <chrono>
+#include <exception>
+#include <functional>
+#include <future>
+#include <memory>
+#include <optional>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include <ftxui/component/component.hpp>
+#include <ftxui/component/event.hpp>
+#include <ftxui/component/loop.hpp>
+#include <ftxui/component/screen_interactive.hpp>
+
+#include "core/cli_args.hpp"
+#include "core/loaded_song.hpp"
+#include "core/player.hpp"
+#include "core/search.hpp"
+#include "core/session.hpp"
+#include "core/settings.hpp"
+#include "ui/cell_grid.hpp"
+#include "ui/frame.hpp"
+#include "ui/frame_model.hpp"
+#include "ui/grid_node.hpp"
+#include "ui/input.hpp"
+#include "ui/layout.hpp"
+#include "ui/panel.hpp"
+
+namespace modconductor::ui {
+namespace {
+
+using namespace std::chrono_literals;
+
+constexpr auto kTick = 50ms;  // ~20 frames per second
+constexpr auto kPoll = 10ms;  // input latency bound of the main loop
+
+class App final : public Commands {
+ public:
+  App(Player& player, Session& session) : player_(player), session_(session) {
+    model_.session = SessionView(&session_);
+    layout_.hits.reserve(64);
+    layout_.hints.reserve(32);
+  }
+
+  void set_quit(std::function<void()> quit) { quit_ = std::move(quit); }
+  const AppResult& result() const { return result_; }
+
+  // Asks for `id` to be played: starts loading it, or queues it behind the
+  // load in flight (whose result is then dropped).
+  void request(TrackId id) {
+    session_.set_playing(id);
+    if (future_.valid()) {
+      queued_ = id;
+      return;
+    }
+    start(id);
+  }
+
+  // Joins the load in flight (its song, if any, is freed here, off the audio thread).
+  void stop_loader() {
+    if (future_.valid()) {
+      future_.wait();
+      try {
+        (void)future_.get();
+      } catch (const std::exception&) {
+      }
+    }
+    queued_.reset();
+  }
+
+  // Frame steps 1-4: one snapshot, song + art, auto-advance, live tracking.
+  void tick() {
+    poll();
+    model_.now = PlayerClock::now();
+    model_.snap = player_.snapshot(model_.now);  // exactly one per frame
+    model_.song = player_.song();
+    model_.art = player_.art();
+    // While a load is in flight the snapshot still describes the old song, but
+    // Session already points at the track being loaded: advancing now would
+    // step past it. The swapped-in song brings a new generation.
+    if (model_.snap.finished && !future_.valid()) {
+      if (auto id = session_.on_finished(model_.snap.song_generation)) request(*id);
+    }
+    // 1.4 wires LiveTracker here: tracker_.update(model_.snap, model_.song, model_.now);
+    // model_.live = &tracker_;
+    model_.live = nullptr;
+    model_.volume = player_.volume();
+    model_.loop = player_.loop();
+    dirty_ = true;
+  }
+
+  // Frame steps 5-6: layout and drawFrame, only when something changed.
+  const CellGrid& frame(int w, int h) {
+    if (w != cols_ || h != rows_) {
+      cols_ = w;
+      rows_ = h;
+      dirty_ = true;
+    }
+    if (dirty_) {
+      model_.layout = computeLayout(w, h, frameMapRows(model_.song.get(), model_.ui.map_expand));
+      enforceFocus(model_.ui, model_.layout);
+      if (grid_.width() != w || grid_.height() != h) grid_.resize(w, h);
+      drawFrame(grid_, model_, layout_, panels_);
+      dirty_ = false;
+    }
+    return grid_;
+  }
+
+  bool onEvent(const ftxui::Event& e) {
+    if (e == ftxui::Event::Custom) {
+      tick();
+      return true;
+    }
+    InputContext ctx{model_, layout_, model_.ui, *this, panels_};
+    MouseEvent me;
+    if (translateMouse(e, me)) {
+      if (input_.mouse(me, PlayerClock::now(), ctx)) dirty_ = true;
+      return true;
+    }
+    const KeyEvent k = translateKey(e);
+    if (k.key == KeyEvent::Key::None) return false;
+    if (input_.key(k, ctx)) dirty_ = true;
+    return true;
+  }
+
+  // --- Commands ----------------------------------------------------------------
+  void togglePause() override { player_.toggle_pause(); }
+  void seekOrder(int order) override { player_.seek_order(order); }
+  void seekSeconds(double delta_s) override { player_.seek_seconds(delta_s); }
+  void setVolume(float v) override {
+    player_.set_volume(v);
+    model_.volume = player_.volume();
+  }
+  void toggleLoop() override {
+    const bool on = !player_.loop();
+    player_.set_loop(on);
+    session_.set_mode(on ? PlayMode::LoopSong : PlayMode::NextWrap);
+    model_.loop = on;
+  }
+  void play(TrackId id) override { request(id); }
+  void toggleFav(TrackId id) override { session_.toggle_fav(id); }
+  void remove(TrackId id) override { session_.remove(id); }
+  void undo() override { session_.undo(); }
+  void setMute(int ch, bool on) override { player_.set_mute(ch, on); }
+  void solo(const std::vector<int>& chs) override { player_.solo(chs); }
+  void setFilter(std::string_view query) override {
+    if (query.empty()) session_.set_filter(nullptr);
+    else session_.set_filter(make_filter(query, session_.tracks()));
+  }
+  void setTab(PlaylistTab tab) override { session_.set_tab(tab); }
+  void quit() override {
+    if (quit_) quit_();
+  }
+
+ private:
+  void start(TrackId id) {
+    const Track* t = session_.track(id);
+    loading_ = id;
+    std::string path = t ? t->path.string() : std::string();
+    future_ = std::async(std::launch::async, [path = std::move(path)] { return LoadedSong::open(path); });
+  }
+
+  void poll() {
+    if (!future_.valid() || future_.wait_for(0s) != std::future_status::ready) return;
+    std::unique_ptr<LoadedSong> song;
+    std::string err;
+    try {
+      song = future_.get();
+    } catch (const std::exception& e) {
+      err = e.what();
+    }
+    if (queued_) {  // superseded while loading
+      const TrackId id = *queued_;
+      queued_.reset();
+      song.reset();
+      start(id);
+      return;
+    }
+    if (song) {
+      player_.swap(std::move(song));  // the old song is freed here, on the main thread
+      model_.shown = loading_;
+      failures_ = 0;
+      return;
+    }
+    ++failures_;
+    if (failures_ >= session_.playlist().size()) {
+      const Track* t = session_.track(loading_);
+      const std::string what = (t ? sanitize_utf8(t->path.filename().string()) : std::string("?")) + ": " +
+                               sanitize_utf8(err.empty() ? std::string("cannot load") : err);
+      result_.exit_code = 1;
+      result_.error = "modconductor: no playable modules: every track failed to load (last: " + what + ")";
+      if (quit_) quit_();
+      return;
+    }
+    if (auto id = session_.next()) request(*id);
+  }
+
+  Player& player_;
+  Session& session_;
+
+  FrameModel model_;
+  FrameLayout layout_;
+  CellGrid grid_;
+  Panels panels_;
+  InputDispatcher input_;
+  bool dirty_ = true;
+  int cols_ = -1, rows_ = -1;
+
+  std::future<std::unique_ptr<LoadedSong>> future_;
+  TrackId loading_ = 0;
+  std::optional<TrackId> queued_;
+  std::size_t failures_ = 0;  // consecutive load failures
+
+  AppResult result_;
+  std::function<void()> quit_;
+};
+
+}  // namespace
+
+AppResult ConductorApp::run(Player& player, Session& session, Settings& settings, TrackId first) {
+  App app(player, session);
+  auto screen = ftxui::ScreenInteractive::Fullscreen();
+  screen.TrackMouse(true);
+  app.set_quit(screen.ExitLoopClosure());
+
+  // One GridNode, built once: the only element on screen.
+  ftxui::Element grid = gridElement([&app](int w, int h) -> const CellGrid& { return app.frame(w, h); });
+  auto renderer = ftxui::Renderer([grid] { return grid; });
+  auto component = ftxui::CatchEvent(renderer, [&app](const ftxui::Event& e) { return app.onEvent(e); });
+
+  app.request(first);
+  app.tick();
+
+  {
+    ftxui::Loop loop(&screen, component);  // restores the terminal when it goes out of scope
+    auto next_tick = std::chrono::steady_clock::now();
+    while (!loop.HasQuitted()) {
+      const auto now = std::chrono::steady_clock::now();
+      if (now >= next_tick) {
+        screen.PostEvent(ftxui::Event::Custom);
+        next_tick += kTick;
+        if (next_tick < now) next_tick = now + kTick;  // fell behind: do not burst
+      }
+      loop.RunOnce();
+      std::this_thread::sleep_for(kPoll);
+    }
+  }
+
+  app.stop_loader();
+  AppResult result = app.result();
+  settings.set_volume(player.volume());
+  settings.set_favorites(session.favourite_paths());
+  result.settings_saved = settings.save();
+  return result;
+}
+
+}  // namespace modconductor::ui

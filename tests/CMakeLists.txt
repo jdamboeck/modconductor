@@ -89,3 +89,26 @@ target_compile_definitions(cell_grid_tests PRIVATE
 modconductor_add_test(layout_tests SOURCES layout_tests.cpp LIBS modconductor_ui)
 target_compile_definitions(layout_tests PRIVATE
     MODCONDUCTOR_SNAPSHOT_DIR="${PROJECT_SOURCE_DIR}/docs/design/snapshots")
+
+# --- Stage B2 1.3: ConductorApp skeleton + stage C stub targets --------------
+modconductor_add_test(skeleton_tests        SOURCES skeleton_tests.cpp        LIBS modconductor_ui)
+modconductor_add_test(chrome_skeleton_tests SOURCES chrome_skeleton_tests.cpp LIBS modconductor_ui)
+modconductor_add_test(input_tests           SOURCES input_tests.cpp           LIBS modconductor_ui)
+target_compile_definitions(skeleton_tests PRIVATE
+    MODCONDUCTOR_SNAPSHOT_DIR="${PROJECT_SOURCE_DIR}/docs/design/snapshots"
+    MODCONDUCTOR_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+target_compile_definitions(chrome_skeleton_tests PRIVATE
+    MODCONDUCTOR_SNAPSHOT_DIR="${PROJECT_SOURCE_DIR}/docs/design/snapshots")
+# Stage C (pre-registered; the owning issues fill the sources)
+modconductor_add_test(playlist_tests      SOURCES playlist_tests.cpp      LIBS modconductor_ui)
+modconductor_add_test(now_playing_tests   SOURCES now_playing_tests.cpp   LIBS modconductor_ui)
+modconductor_add_test(search_tests        SOURCES search_tests.cpp        LIBS modconductor_core)
+modconductor_add_test(text_input_tests    SOURCES text_input_tests.cpp    LIBS modconductor_ui)
+modconductor_add_test(song_map_tests      SOURCES song_map_tests.cpp      LIBS modconductor_ui)
+modconductor_add_test(song_map_song_tests SOURCES song_map_song_tests.cpp LIBS modconductor_ui NEEDS_SONG)
+modconductor_add_test(instruments_tests   SOURCES instruments_tests.cpp   LIBS modconductor_ui)
+modconductor_add_test(stage_tests         SOURCES stage_tests.cpp         LIBS modconductor_ui)
+modconductor_add_test(pulse_tests         SOURCES pulse_tests.cpp         LIBS modconductor_ui)
+modconductor_add_test(log_panel_tests     SOURCES log_panel_tests.cpp     LIBS modconductor_ui)
+modconductor_add_test(harmony_tests       SOURCES harmony_tests.cpp       LIBS modconductor_ui)
+# --- end 1.3 ----------------------------------------------------------------

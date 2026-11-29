@@ -85,11 +85,7 @@ add_subdirectory(src/core)
 add_subdirectory(src/audio)
 add_subdirectory(src/ui)
 
-# src/minimal_app.cpp is the temporary player app (0.8). It is compiled into the
-# executable only, never into modconductor_ui; 1.3 deletes it with ConductorApp.
-add_executable(modconductor
-    src/main.cpp
-    src/minimal_app.cpp)
+add_executable(modconductor src/main.cpp)
 target_compile_definitions(modconductor PRIVATE
     MODCONDUCTOR_VERSION="${PROJECT_VERSION}")
 target_link_libraries(modconductor PRIVATE
