@@ -84,3 +84,8 @@ modconductor_add_test(grid_node_tests    SOURCES grid_node_tests.cpp    LIBS mod
 target_compile_definitions(cell_grid_tests PRIVATE
     MODCONDUCTOR_SNAPSHOT_DIR="${PROJECT_SOURCE_DIR}/docs/design/snapshots")
 # --- end 1.1 ----------------------------------------------------------------
+
+# --- UI layout (1.2) --------------------------------------------------------
+modconductor_add_test(layout_tests SOURCES layout_tests.cpp LIBS modconductor_ui)
+target_compile_definitions(layout_tests PRIVATE
+    MODCONDUCTOR_SNAPSHOT_DIR="${PROJECT_SOURCE_DIR}/docs/design/snapshots")

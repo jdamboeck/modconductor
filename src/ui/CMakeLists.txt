@@ -5,6 +5,9 @@ add_library(modconductor_ui STATIC
     text_fmt.cpp
     grid_node.cpp
     # end 1.1
+    # 1.2: computeLayout port
+    layout.cpp
+    # end 1.2
 )
 target_include_directories(modconductor_ui PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(modconductor_ui
