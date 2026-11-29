@@ -1,5 +1,6 @@
 #include "ui/text_fmt.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 
@@ -24,7 +25,7 @@ std::string hex2(int v) {
 }
 
 std::string fmtTime(double seconds) {
-  const long s = std::isfinite(seconds) && seconds > 0 ? static_cast<long>(std::floor(seconds)) : 0;
+  const long s = std::isfinite(seconds) && seconds > 0 ? static_cast<long>(std::floor(std::min(seconds, 1e9))) : 0;
   char buf[32];
   std::snprintf(buf, sizeof buf, "%ld:%02ld", s / 60, s % 60);
   return buf;
