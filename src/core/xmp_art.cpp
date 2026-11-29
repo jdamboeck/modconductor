@@ -32,7 +32,11 @@ std::vector<float> read_values(const xmp_sample& s, int bits) {
   std::vector<float> v;
   if (s.data == nullptr || s.len <= 0) return v;
   const std::size_t n = static_cast<std::size_t>(s.len);
+#ifdef XMP_SAMPLE_STEREO
   const std::size_t stride = (s.flg & XMP_SAMPLE_STEREO) ? 2 : 1;
+#else
+  const std::size_t stride = 1;
+#endif
   v.resize(n);
   if (bits == 16) {
     const auto* d = reinterpret_cast<const std::int16_t*>(s.data);
