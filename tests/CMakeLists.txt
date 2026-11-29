@@ -112,3 +112,7 @@ modconductor_add_test(pulse_tests         SOURCES pulse_tests.cpp         LIBS m
 modconductor_add_test(log_panel_tests     SOURCES log_panel_tests.cpp     LIBS modconductor_ui)
 modconductor_add_test(harmony_tests       SOURCES harmony_tests.cpp       LIBS modconductor_ui)
 # --- end 1.3 ----------------------------------------------------------------
+
+# --- Stage C 2.1: playlist panel ---------------------------------------------
+target_compile_definitions(playlist_tests PRIVATE
+    MODCONDUCTOR_SNAPSHOT_DIR="${PROJECT_SOURCE_DIR}/docs/design/snapshots")
