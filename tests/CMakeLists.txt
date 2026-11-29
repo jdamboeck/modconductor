@@ -77,6 +77,14 @@ modconductor_add_test(xmp_art_tests     SOURCES xmp_art_tests.cpp     LIBS modco
 modconductor_add_test(analysis_tests     SOURCES analysis_tests.cpp     LIBS modconductor_core NEEDS_SONG)
 modconductor_add_test(xmp_art_song_tests SOURCES xmp_art_song_tests.cpp LIBS modconductor_core NEEDS_SONG)
 
+# --- Stage B1 1.1: CellGrid, palette, GridNode ------------------------------
+modconductor_add_test(cell_grid_tests    SOURCES cell_grid_tests.cpp    LIBS modconductor_ui)
+modconductor_add_test(palette_mix_tests  SOURCES palette_mix_tests.cpp  LIBS modconductor_ui)
+modconductor_add_test(grid_node_tests    SOURCES grid_node_tests.cpp    LIBS modconductor_ui)
+target_compile_definitions(cell_grid_tests PRIVATE
+    MODCONDUCTOR_SNAPSHOT_DIR="${PROJECT_SOURCE_DIR}/docs/design/snapshots")
+# --- end 1.1 ----------------------------------------------------------------
+
 # --- UI layout (1.2) --------------------------------------------------------
 modconductor_add_test(layout_tests SOURCES layout_tests.cpp LIBS modconductor_ui)
 target_compile_definitions(layout_tests PRIVATE
