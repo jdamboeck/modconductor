@@ -47,7 +47,7 @@ int main() {
   CHECK_EQ(si->nins, 8);
   CHECK_EQ(si->npat, 12);
   CHECK_EQ(si->norders, 16);
-  CHECK_EQ(si->tracker.rfind("FastTracker", 0), std::size_t(0));  // 0.8.x reports "FastTracker 2 or compatible"
+  CHECK_EQ(si->tracker.rfind("FastTracker", 0), std::size_t(0));  // deviation from #4 ("FastTracker v2.00"): libopenmpt 0.8 reports "FastTracker 2 or compatible"
   CHECK_EQ(si->type, "xm");
   CHECK(si->family == FxFamily::ModXm);
 
@@ -95,7 +95,7 @@ int main() {
   char buf[16];
   std::snprintf(buf, sizeof buf, "%d:%02d", secs / 60, secs % 60);
   CHECK_EQ(std::string(buf), "3:00");
-  CHECK(std::abs(si->duration_s - si->timeline_total_s) < 15.0);  // sanity only: libopenmpt reports 192.8 s here
+  CHECK(std::abs(si->duration_s - si->timeline_total_s) < 15.0);  // sanity only; deviation from #4 (10 s): libopenmpt reports 192.8 s vs the 180.2 s timeline here
 
   // order_start_s: one per order, non-decreasing, first at 0.
   REQUIRE(si->order_start_s.size() == 16);

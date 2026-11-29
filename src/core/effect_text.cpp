@@ -79,8 +79,8 @@ std::string describe(FxFamily family, char fx, std::uint8_t param, FxMemory& mem
              std::to_string(mem.porta);
     case FxKind::Pan: {
       int p = param;
-      // S3M's X covers 00..80; scale it to 0..255 (IT values above 0x80 are used as is).
-      if (family == FxFamily::S3mIt && p <= 0x80) p = std::min(255, p * 2);
+      // The family API cannot tell S3M from IT; both are read as the full 00..FF range
+      // with 0x80 as centre (IT's X; S3M's 00..80 therefore reads as left to centre).
       const char* side = p < 120 ? "L " : p > 136 ? "R " : "C ";
       const long pct = std::lround(std::abs(p - 128) / 1.28);
       return std::string("pan ") + side + std::to_string(pct) + "%";

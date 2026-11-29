@@ -30,6 +30,8 @@ int main() {
     CHECK_EQ(d(X, '8', 0xB0, m4), "pan R 38%");
     CHECK_EQ(d(X, '8', 0x60, m4), "pan L 25%");
     CHECK_EQ(d(X, '8', 0x80, m4), "pan C 0%");
+    CHECK_EQ(d(S, 'X', 0x80, m4), "pan C 0%");  // IT X80 is the centre
+    CHECK_EQ(d(S, 'X', 0x40, m4), "pan L 50%");
   }
 
   // Other MOD/XM wording.

@@ -1,6 +1,7 @@
 // song_info on generated MODs (no song needed).
 
 #include <cmath>
+#include <cstring>
 #include <libopenmpt/libopenmpt.hpp>
 #include <memory>
 #include <vector>
@@ -35,6 +36,62 @@ ModuleSpec base(int nsamples = 1, std::vector<int> orders = {0}) {
   s.orders = std::move(orders);
   s.patterns.resize(2);
   return s;
+}
+
+void put16(std::vector<unsigned char>& v, std::size_t at, unsigned x) {
+  v[at] = static_cast<unsigned char>(x & 255);
+  v[at + 1] = static_cast<unsigned char>(x >> 8);
+}
+
+struct S3mFx {
+  int row, effect, param;  // effect: 1 = A, 2 = B, 3 = C, 20 = T
+};
+
+// A minimal S3M: one channel, no samples, `norders` copies of patterns (pattern 0 carries
+// the effects, pattern 1 is empty).
+std::vector<unsigned char> make_s3m(const std::vector<S3mFx>& fx, int norders) {
+  std::vector<unsigned char> v(0x60, 0);
+  std::memcpy(v.data(), "s3m test", 8);
+  v[28] = 0x1A;
+  v[29] = 16;
+  put16(v, 32, static_cast<unsigned>(norders));
+  put16(v, 34, 0);  // instruments
+  put16(v, 36, 2);  // patterns
+  put16(v, 38, 0);
+  put16(v, 40, 0x1320);
+  put16(v, 42, 2);
+  std::memcpy(v.data() + 44, "SCRM", 4);
+  v[48] = 64;   // global volume
+  v[49] = 6;    // initial speed
+  v[50] = 125;  // initial tempo
+  v[51] = 0xB0;
+  for (int i = 0; i < 32; ++i) v[64 + static_cast<std::size_t>(i)] = i == 0 ? 0 : 255;
+  for (int o = 0; o < norders; ++o) v.push_back(static_cast<unsigned char>(o == 0 ? 0 : 1));
+  const std::size_t ptrs = v.size();
+  v.resize(ptrs + 4, 0);
+  while (v.size() % 16) v.push_back(0);
+  std::vector<unsigned char> pat0;
+  for (int r = 0; r < 64; ++r) {
+    for (const S3mFx& f : fx)
+      if (f.row == r) {
+        pat0.push_back(0x80);  // channel 0, effect + param
+        pat0.push_back(static_cast<unsigned char>(f.effect));
+        pat0.push_back(static_cast<unsigned char>(f.param));
+      }
+    pat0.push_back(0);
+  }
+  put16(v, ptrs, static_cast<unsigned>(v.size() / 16));
+  const unsigned len0 = static_cast<unsigned>(pat0.size() + 2);
+  const std::size_t at0 = v.size();
+  v.resize(at0 + 2);
+  put16(v, at0, len0);
+  v.insert(v.end(), pat0.begin(), pat0.end());
+  while (v.size() % 16) v.push_back(0);
+  put16(v, ptrs + 2, static_cast<unsigned>(v.size() / 16));
+  const std::size_t at1 = v.size();
+  v.resize(at1 + 2 + 64, 0);
+  put16(v, at1, 66);
+  return v;
 }
 
 }  // namespace
@@ -215,5 +272,24 @@ int main() {
   CHECK_EQ(chan_list({1, 2, 3, 13, 14, 17}), "1-3,13-14,17");
   CHECK_EQ(chan_list({}), "");
   CHECK_EQ(chan_list({5}), "5");
+  // S3M/IT family timeline rules: A sets speed (A00 ignored), T >= 0x20 sets tempo
+  // (T1x does not), C is the pattern break (BCD row).
+  {
+    const auto bytes = make_s3m({{0, 1, 3}, {2, 1, 0}, {4, 20, 0x96}, {6, 20, 0x10}, {8, 3, 0x10}}, 2);
+    openmpt::module mod(reinterpret_cast<const std::byte*>(bytes.data()), bytes.size());
+    const auto si = build_song_info(mod, nullptr);
+    CHECK_EQ(si->type, "s3m");
+    CHECK(si->family == FxFamily::S3mIt);
+    const double eps = 1e-9;
+    CHECK_EQ(si->timeline[0].speed, 3);
+    CHECK(std::abs((si->timeline[1].t_s - si->timeline[0].t_s) - 3 * 2.5 / 125) < eps);
+    CHECK_EQ(si->timeline[3].speed, 3);  // A00 leaves the speed alone
+    CHECK(std::abs(si->timeline[4].tempo - 150) < eps);
+    CHECK(std::abs(si->timeline[7].tempo - 150) < eps);  // T10 is a slide, not a tempo
+    CHECK_EQ(int(si->timeline.size()), 9 + (64 - 10));  // C10 breaks to row 10 of order 1
+    CHECK_EQ(si->timeline[9].order, 1);
+    CHECK_EQ(si->timeline[9].row, 10);
+  }
+
   return check::report();
 }
