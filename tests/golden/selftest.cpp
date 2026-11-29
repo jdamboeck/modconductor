@@ -365,10 +365,10 @@ void tableTests() {
                     std::string(variant) + " " + snapshotName(sz));
     }
   }
-  // No panel region has a mask yet and chrome is the only ready region (6.2 changes this).
-  for (const Mask& m : masks()) CHECK(m.region == Region::Chrome);
+  // Invariants that survive 6.2 flipping panel regions to ready and editing the mask table:
+  // chrome is ready, every mask names a valid region.
   CHECK(regionStatus(Region::Chrome) == Status::Ready);
-  for (int i = 1; i < kRegionCount; ++i) CHECK(regionStatus(static_cast<Region>(i)) == Status::Stub);
+  for (const Mask& m : masks()) CHECK(static_cast<int>(m.region) >= 0 && static_cast<int>(m.region) < kRegionCount);
   for (const Mask& m : masks()) CHECK(m.reason && *m.reason);
 }
 
@@ -394,6 +394,17 @@ void transportTests() {
   const auto bad0 = checkTransportRow(row, e);
   CHECK(bad0.empty());
   for (const std::string& b : bad0) std::fprintf(stderr, "  %s\n", b.c_str());
+
+  {  // snapshot cross-check: same tick columns pass, a shifted tick fails
+    CHECK(checkTransportTicksAgainstSnapshot(row, e).empty());
+    auto r = row;
+    for (int x : e.tick_x) r[static_cast<std::size_t>(x)] = U'─';  // no ticks at all
+    CHECK(!checkTransportTicksAgainstSnapshot(r, e).empty());
+    auto r2 = row;  // first tick moved
+    r2[static_cast<std::size_t>(e.tick_x[0])] = U'━';
+    r2[static_cast<std::size_t>(e.tick_x[0] + 1)] = U'╵';
+    CHECK(!checkTransportTicksAgainstSnapshot(r2, e).empty());
+  }
 
   {  // no heavy tick
     auto r = row;

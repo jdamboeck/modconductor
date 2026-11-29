@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <algorithm>
+#include <cstdlib>
 #include <set>
 
 namespace modconductor::golden {
@@ -124,6 +126,41 @@ std::vector<std::string> checkTransportRow(const std::u32string& row, const Tran
   return bad;
 }
 
+std::vector<std::string> checkTransportTicksAgainstSnapshot(const std::u32string& want_row,
+                                                           const TransportExpect& e) {
+  std::vector<std::string> bad;
+  const int W = static_cast<int>(want_row.size());
+  const int tol = std::max(2, (W - 15) / 10);
+  int want_head = -1;
+  std::vector<int> want_ticks;
+  for (int x = 0; x < W; ++x) {
+    const char32_t c = want_row[static_cast<std::size_t>(x)];
+    if (c == U'█') want_head = x;
+    if (c == U'╵' || c == U'┃') want_ticks.push_back(x);
+  }
+  // A tick can sit under the playhead block, so the playhead column counts as a tick column.
+  std::vector<int> want_cols = want_ticks, got_cols = e.tick_x;
+  if (want_head >= 0) want_cols.push_back(want_head);
+  if (e.head_x >= 0) got_cols.push_back(e.head_x);
+  const auto near = [tol](const std::vector<int>& cols, int x) {
+    return std::any_of(cols.begin(), cols.end(), [&](int c) { return std::abs(c - x) <= tol; });
+  };
+  for (int x : e.tick_x)
+    if (!near(want_cols, x)) bad.push_back("frame tick at x=" + std::to_string(x) + " has no snapshot tick within " +
+                                           std::to_string(tol) + " columns");
+  for (int x : want_ticks)
+    if (!near(got_cols, x)) bad.push_back("snapshot tick at x=" + std::to_string(x) + " has no frame tick within " +
+                                          std::to_string(tol) + " columns");
+  // The first order starts at 0 s: the first tick (or the playhead over it) is the bar's first column.
+  if (!e.tick_x.empty() && !want_cols.empty()) {
+    const int first_want = *std::min_element(want_cols.begin(), want_cols.end());
+    if (first_want != e.tick_x.front())
+      bad.push_back("first tick at x=" + std::to_string(e.tick_x.front()) + ", the snapshot has it at x=" +
+                    std::to_string(first_want));
+  }
+  return bad;
+}
+
 // --- comparator ---------------------------------------------------------------
 
 namespace {
@@ -224,6 +261,9 @@ CaseResult compareCase(const Screen& want, const Screen& got, const CaseSpec& sp
       const std::u32string& row = got[static_cast<std::size_t>(spec.rows - 2)];
       for (const std::string& p : checkTransportRow(row, *spec.transport))
         res.problems.push_back("L1 transport row " + std::to_string(spec.rows - 2) + ": " + p);
+      for (const std::string& p : checkTransportTicksAgainstSnapshot(want[static_cast<std::size_t>(spec.rows - 2)],
+                                                                      *spec.transport))
+        res.problems.push_back("L1 transport row " + std::to_string(spec.rows - 2) + " vs snapshot: " + p);
     }
     res.regions.push_back(rr);
   }

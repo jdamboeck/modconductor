@@ -42,6 +42,13 @@ struct TransportExpect {
 // unless it is covered.
 std::vector<std::string> checkTransportRow(const std::u32string& row, const TransportExpect& e);
 
+// L1 cross-check against the snapshot's own transport row, independent of the renderer's tick
+// function. The snapshot's order starts come from the handoff's simulated timeline (total 3:00,
+// the real song is longer), so columns drift towards the right end; they must still agree within
+// 10% of the bar, and the first tick must sit on the same column. The playhead block can cover a
+// tick in either row. Empty when they agree.
+std::vector<std::string> checkTransportTicksAgainstSnapshot(const std::u32string& want_row, const TransportExpect& e);
+
 struct CaseSpec {
   std::string variant;  // "4ch" or "18ch"
   int cols = 0, rows = 0;

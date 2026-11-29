@@ -96,6 +96,8 @@ MD1 and MD2 have one entry per size. L1 is replaced by a structural check
 `m:ss` at x=1 and the total at x=W-6; the playhead block at the column of the
 frozen position; a `╵` on every tick column (the playhead covers its column,
 later orders overwrite earlier ones sharing a column); exactly one heavy `┃`
-for the current order unless it is covered.
+for the current order unless it is covered. The tick columns are also cross-checked against the
+snapshot's own row (`checkTransportTicksAgainstSnapshot`): the snapshot's timeline is the handoff's
+simulation (3:00 total), so only the first tick and a tolerance of 10% of the bar are compared.
 
 Characters only: colour spot checks come with 6.2.
