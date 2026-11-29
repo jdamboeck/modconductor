@@ -369,17 +369,25 @@ void SongMapPanel::toggleExpand(const Rect& r, const FrameModel& m, UiState& ui)
   const MapGeometry old = mapGeometry(r.w, r.h, s.nch, static_cast<int>(s.groups.size()), numOrders(s), cp.order,
                                       cp.order, ui.map_expand);
   const bool expand = !ui.map_expand;
+  // The layout grows or shrinks the box with the flag, so the new mode is judged on the new box.
+  Rect nr = r;
+  if (m.layout.cols > 0) {
+    const Layout nl = computeLayout(m.layout.cols, m.layout.rows, frameMapRows(&s, expand));
+    if (const auto& b = nl.box(BoxId::Map)) nr = *b;
+  }
+  const MapGeometry now = mapGeometry(nr.w, nr.h, s.nch, static_cast<int>(s.groups.size()), numOrders(s), cp.order,
+                                      cp.order, expand);
   const int sel = std::max(0, ui.map_sel_row);
-  if (old.mode == MapMode::Groups && expand) {
+  if (old.mode == MapMode::Groups && now.mode == MapMode::Channels) {
     ui.map_sel_row = sel < static_cast<int>(s.groups.size()) ? s.groups[static_cast<std::size_t>(sel)].from : 0;
-  } else if (old.mode == MapMode::Channels && !expand) {
+  } else if (old.mode == MapMode::Channels && now.mode == MapMode::Groups) {
     int gi = 0;
     for (int i = 0; i < static_cast<int>(s.groups.size()); ++i) {
       const Group& gr = s.groups[static_cast<std::size_t>(i)];
       if (sel >= gr.from && sel <= gr.to) gi = i;
     }
     ui.map_sel_row = gi;
-  } else if (old.mode == MapMode::Summary) {
+  } else if (old.mode == MapMode::Summary || now.mode == MapMode::Summary) {
     ui.map_sel_row = 0;
   }
   ui.map_expand = expand;

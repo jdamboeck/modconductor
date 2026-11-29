@@ -353,6 +353,21 @@ void keyTests() {
   p.onKey(KeyEvent::character(U'm'), Rect{0, 0, 100, 9}, ms, us, cmd);
   CHECK_EQ(cmd.calls.size(), std::size_t{18});
 
+  // Expanded view does not fit (64x22): the display stays in groups, so g keeps the selected row.
+  {
+    FrameModel mf = makeModel(song, 64, 22);
+    mf.ui.focus = Focus::SongMap;
+    mf.ui.map_sel_row = 2;
+    UiState uf = mf.ui;
+    const Rect rf = mapRect(mf);
+    CHECK(p.onKey(KeyEvent::character(U'g'), rf, mf, uf, cmd));
+    CHECK(uf.map_expand);
+    CHECK_EQ(uf.map_sel_row, 2);
+    CHECK(p.onKey(KeyEvent::character(U'g'), rf, mf, uf, cmd));
+    CHECK(!uf.map_expand);
+    CHECK_EQ(uf.map_sel_row, 2);
+  }
+
   // 4 channels: g is not used.
   const auto s4 = makeSong(4);
   FrameModel m4 = makeModel(s4, 120, 30);
@@ -471,7 +486,62 @@ void drawTests() {
   p.draw(ge, re, me);
   std::string top;
   for (int x = re.x; x < re.x + re.w; ++x) ui::appendUtf8(top, ge.get(x, re.y).ch);
-  CHECK(top.find("[g] group") != std::string::npos || top.find("[g] expand") != std::string::npos);
+  CHECK(top.find("[g] group") != std::string::npos);  // channels are drawn: the label offers the way back
+  CHECK(top.find("[g] expand") == std::string::npos);
+  CHECK(top.find("18 ch") != std::string::npos);
+
+  // Expanded flag set but the channels do not fit (64x22): groups are drawn, label stays "[g] expand".
+  {
+    FrameModel mf = makeModel(song, 64, 22);
+    mf.ui.map_expand = true;
+    const Rect rf = mapRect(mf);
+    CellGrid gf(64, 22);
+    p.draw(gf, rf, mf);
+    std::string tf;
+    for (int x = rf.x; x < rf.x + rf.w; ++x) ui::appendUtf8(tf, gf.get(x, rf.y).ch);
+    CHECK(tf.find("[g] expand") != std::string::npos);
+    CHECK(tf.find("[g] group") == std::string::npos);
+  }
+
+  // Cell colours (groups mode, row of group "4", insColor(2)): past .7, current 1.0, upcoming .88,
+  // empty cells in line, live slice on mix(bg, hi, .25), current order on sel.
+  {
+    FrameModel mc = makeModel(song, 180, 54);
+    CellGrid gc(180, 54);
+    p.draw(gc, r, mc);
+    const int y0 = r.y + 4;
+    const int cx0 = r.x + 8;
+    // Order 5 (past), 6 (current, row 11 -> slice 2), 7 (upcoming), each 8 cells wide.
+    auto firstFilled = [&](int order, int sliceFrom, int sliceTo) -> const ui::Cell* {
+      for (int k = sliceFrom; k <= sliceTo; ++k) {
+        const ui::Cell& c = gc.get(cx0 + order * 8 + k, y0);
+        if (!(c.fg == pal::line)) return &c;
+      }
+      return nullptr;
+    };
+    const ui::Cell* past = firstFilled(5, 0, 6);
+    const ui::Cell* upc = firstFilled(7, 0, 6);
+    CHECK(past != nullptr && upc != nullptr);
+    if (past && upc) {
+      CHECK(past->fg == mix(pal::bg, insColor(2), 0.7));
+      CHECK(upc->fg == mix(pal::bg, insColor(2), 0.88));
+      CHECK(past->bg == pal::bg && upc->bg == pal::bg);
+    }
+    bool sawCur = false, sawHere = false;
+    for (int k = 0; k < 7; ++k) {
+      const ui::Cell& c = gc.get(cx0 + 6 * 8 + k, y0);
+      const int sl = k * 16 / 7;
+      if (sl == 11 * 16 / 64) {
+        CHECK(c.bg == mix(pal::bg, pal::hi, 0.25));
+        sawHere = true;
+      } else {
+        CHECK(c.bg == pal::sel);
+      }
+      if (c.fg == mix(pal::bg, insColor(2), 1.0)) sawCur = true;
+    }
+    CHECK(sawHere);
+    CHECK(sawCur);
+  }
 
   // No frame yet: draws with order 0 and no playhead problems; no song: box only.
   FrameModel mn = makeModel(song, 180, 54);
