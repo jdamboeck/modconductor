@@ -7,6 +7,8 @@
 #include <cstdio>
 #include <string>
 
+#include "core/cli_args.hpp"
+#include "core/library.hpp"
 #include "ui/palette.hpp"
 #include "ui/text_fmt.hpp"
 
@@ -26,10 +28,14 @@ bool finitePos(double v) { return std::isfinite(v) && v > 0; }
 // Static header data, SongInfo first; empty fields fall back to the scanned
 // Track (SongInfo is still the 0.1 stub until issue 0.4 lands).
 struct HeaderInfo {
-  std::string_view title, artist, tracker, type;
+  std::string title, artist, tracker, type;  // sanitized copies (control characters -> space)
   int nch = 0, nins = 0, npat = 0, norders = 0;
   bool any = false;
 };
+
+// SongInfo strings come from module metadata and may hold control bytes (ESC,
+// newline) or invalid UTF-8; the grid would emit them verbatim.
+std::string safe(std::string_view raw) { return clean_title(sanitize_utf8(raw)); }
 
 HeaderInfo headerInfo(const FrameModel& m) {
   HeaderInfo h;
@@ -37,10 +43,10 @@ HeaderInfo headerInfo(const FrameModel& m) {
   const Track* t = m.session.playingTrack();
   h.any = s != nullptr || t != nullptr;
   if (s) {
-    h.title = s->title;
-    h.artist = s->artist;
-    h.tracker = s->tracker;
-    h.type = s->type;
+    h.title = safe(s->title);
+    h.artist = safe(s->artist);
+    h.tracker = safe(s->tracker);
+    h.type = safe(s->type);
     h.nch = s->nch;
     h.nins = s->nins;
     h.npat = s->npat;

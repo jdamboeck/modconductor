@@ -151,6 +151,9 @@ int songGroupCount(const S& s) {
 
 // The map-row count computeLayout gets: mapRows(nch, ngroups, expand), or 4
 // without a song (or while SongInfo has no channels/groups yet).
+// TODO(0.4): until SongInfo has `groups`, a song with more than 8 channels gets
+// the 4-row layout instead of the 7-row one. Remove songGroupCount and the
+// `r > 0` fallback once 0.4 has merged.
 inline int frameMapRows(const SongInfo* song, bool expand) {
   if (!song || song->nch <= 0) return 4;
   const int r = mapRows(song->nch, songGroupCount(*song), expand);

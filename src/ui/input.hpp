@@ -59,7 +59,8 @@ class InputDispatcher {
   bool have_press_ = false;
   TimePoint last_press_{};
   int last_x_ = 0, last_y_ = 0;
-  double drag_base_s_ = 0;  // expected song position after the last seek of a drag
+  double drag_base_s_ = 0;  // expected song position at drag_base_t_ (last seek of a drag)
+  TimePoint drag_base_t_{};
 };
 
 }  // namespace modconductor::ui

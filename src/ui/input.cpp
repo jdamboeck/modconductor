@@ -213,13 +213,23 @@ HitId InputDispatcher::hoverAt(const MouseEvent& e, InputContext& c) const {
 }
 
 void InputDispatcher::seekTo(double target_s, InputContext& c) {
+  // Player::seekSeconds is relative to the decoder's current position, which
+  // keeps advancing while playing. The model snapshot is not refreshed between
+  // mouse events, so advance the expected position by the wall-clock time since
+  // the last seek (exact while paused, within the ring latency while playing).
+  const TimePoint now = PlayerClock::now();
+  if (!c.m.snap.paused && drag_base_t_ != TimePoint{}) {
+    drag_base_s_ += std::chrono::duration<double>(now - drag_base_t_).count();
+  }
   c.cmd.seekSeconds(target_s - drag_base_s_);
   drag_base_s_ = target_s;
+  drag_base_t_ = now;
 }
 
 void InputDispatcher::perform(const Action& a, PanelId owner, const Rect& r, const MouseEvent& e, InputContext& c) {
   const PanelId who = a.owner != PanelId::None ? a.owner : owner;
   drag_base_s_ = c.m.snap.has_frame ? c.m.snap.frame.pos_s : 0.0;
+  drag_base_t_ = PlayerClock::now();
   switch (a.kind) {
     case Action::Kind::None: break;
     case Action::Kind::TogglePause: c.cmd.togglePause(); break;
@@ -267,8 +277,10 @@ bool InputDispatcher::mouse(MouseEvent e, TimePoint now, InputContext& c) {
         Action routed = a;
         routed.capture = false;
         const double base = drag_base_s_;
+        const TimePoint base_t = drag_base_t_;
         perform(routed, owner, *r, e, c);
         drag_base_s_ = base;
+        drag_base_t_ = base_t;
       }
     }
     c.ui.drag.last_x = e.x;
