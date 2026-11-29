@@ -31,6 +31,7 @@
 #include "ui/grid_node.hpp"
 #include "ui/input.hpp"
 #include "ui/layout.hpp"
+#include "ui/live_tracker.hpp"
 #include "ui/panel.hpp"
 
 namespace modconductor::ui {
@@ -88,9 +89,8 @@ class App final : public Commands {
     if (model_.snap.finished && !future_.valid()) {
       if (auto id = session_.on_finished(model_.snap.song_generation)) request(*id);
     }
-    // 1.4 wires LiveTracker here: tracker_.update(model_.snap, model_.song, model_.now);
-    // model_.live = &tracker_;
-    model_.live = nullptr;
+    tracker_.update(model_.snap, model_.song, model_.now);
+    model_.live = &tracker_;
     model_.volume = player_.volume();
     model_.loop = player_.loop();
     dirty_ = true;
@@ -206,6 +206,7 @@ class App final : public Commands {
   Session& session_;
 
   FrameModel model_;
+  LiveTracker tracker_;
   FrameLayout layout_;
   CellGrid grid_;
   Panels panels_;

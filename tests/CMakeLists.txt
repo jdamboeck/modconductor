@@ -116,3 +116,9 @@ modconductor_add_test(harmony_tests       SOURCES harmony_tests.cpp       LIBS m
 # --- Stage C 2.1: playlist panel ---------------------------------------------
 target_compile_definitions(playlist_tests PRIVATE
     MODCONDUCTOR_SNAPSHOT_DIR="${PROJECT_SOURCE_DIR}/docs/design/snapshots")
+
+# --- Stage B2 1.4: LiveTracker and EventLog -----------------------------------
+modconductor_add_test(log_tests          SOURCES log_tests.cpp          LIBS modconductor_ui)
+modconductor_add_test(live_tracker_tests SOURCES live_tracker_tests.cpp LIBS modconductor_ui)
+modconductor_add_test(live_tracker_song_tests SOURCES live_tracker_song_tests.cpp LIBS modconductor_ui NEEDS_SONG)
+# --- end 1.4 ------------------------------------------------------------------
