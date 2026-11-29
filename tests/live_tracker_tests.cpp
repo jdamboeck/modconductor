@@ -1,4 +1,4 @@
-// LiveTracker on a synthetic SongInfo (no libopenmpt, no song needed): rows
+// LiveTracker on SongInfo built from generated MODs (no song needed): rows
 // passed between frames, note state, flashes, levels, tick estimate, resets,
 // effect memory and the steady-state allocation check.
 
@@ -10,9 +10,14 @@
 #include <memory>
 #include <new>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include <libopenmpt/libopenmpt.hpp>
+
+#include "core/song_info.hpp"
 #include "support/check.hpp"
+#include "support/make_module.hpp"
 #include "ui/live_tracker.hpp"
 
 using namespace modconductor;
@@ -45,25 +50,56 @@ struct Fx {
   const char* code = "...";
 };
 
-std::shared_ptr<SongInfo> make_song(FxFamily family = FxFamily::ModXm) {
-  auto s = std::make_shared<SongInfo>();
-  s->nch = kNch;
-  s->nins = 8;
-  s->family = family;
-  s->npat = 1;
-  s->norders = 1;
-  Pattern p;
-  p.rows = 16;
-  p.cells.resize(static_cast<std::size_t>(p.rows * kNch));
-  s->patterns.push_back(std::move(p));
+// A generated 4-channel MOD, read back through libopenmpt and build_song_info,
+// so the tests cover the real MOD -> SongInfo -> LiveTracker path. MODs cannot
+// hold note-off / cut / fade cells (255/254/253): those are patched into the
+// built SongInfo copy, which is the only part not read back from libopenmpt.
+struct Song {
+  test::ModuleSpec spec;
+  std::vector<std::pair<std::pair<int, int>, int>> patches;  // ((row, ch), note)
+  std::shared_ptr<const SongInfo> built;
+
+  const std::shared_ptr<const SongInfo>& info() {
+    if (built) return built;
+    const auto bytes = test::make_module(spec);
+    openmpt::module mod(reinterpret_cast<const std::byte*>(bytes.data()), bytes.size());
+    auto si = std::make_shared<SongInfo>(*build_song_info(mod, nullptr));
+    for (const auto& [rc, note] : patches) {
+      Cell& c = si->patterns[0].cells[static_cast<std::size_t>(rc.first * kNch + rc.second)];
+      c.note = static_cast<std::uint8_t>(note);
+    }
+    built = std::move(si);
+    return built;
+  }
+};
+
+std::unique_ptr<Song> make_song() {
+  auto s = std::make_unique<Song>();
+  s->spec.title = "live";
+  s->spec.channels = kNch;
+  for (int i = 0; i < 8; ++i) {
+    test::ModSample smp;
+    smp.name = "s" + std::to_string(i + 1);
+    smp.data.assign(64, 20);
+    s->spec.samples.push_back(std::move(smp));
+  }
+  s->spec.orders = {0};
+  s->spec.patterns.resize(1);
   return s;
 }
 
-void put(SongInfo& s, int row, int ch, Fx f) {
-  Cell& c = s.patterns[0].cells[static_cast<std::size_t>(row * kNch + ch)];
-  c.note = static_cast<std::uint8_t>(f.note);
-  c.ins = static_cast<std::uint8_t>(f.ins);
-  std::memcpy(c.code, f.code, 3);
+void put(Song& s, int row, int ch, Fx f) {
+  test::ModCell& c = s.spec.patterns[0].at(row, ch);
+  if (f.note >= kNoteFade) {
+    s.patches.push_back({{row, ch}, f.note});
+  } else {
+    c.note = f.note;
+  }
+  c.sample = f.ins;
+  if (std::strcmp(f.code, "...") != 0) {
+    c.effect = f.code[0];
+    c.param = std::stoi(std::string(f.code + 1, 2), nullptr, 16);
+  }
 }
 
 RowEvent ev(int row, double t, bool disc = false, std::uint64_t gen = 1) {
@@ -118,7 +154,7 @@ int main() {
     LiveTracker lt;
     Snapshot s = snap(clk, 0.0);
     s.rows = {ev(0, 0.0), ev(1, 0.12), ev(2, 0.24)};
-    lt.update(s, song, clk.at(0.0));
+    lt.update(s, song->info(), clk.at(0.0));
     CHECK_EQ(lt.nch(), kNch);
     CHECK_EQ(lt.channel(0).note, 49);
     CHECK_EQ(lt.channel(0).ins, 3);
@@ -134,7 +170,7 @@ int main() {
 
     s = snap(clk, 0.0);
     s.rows = {ev(3, 0.36), ev(4, 0.48)};
-    lt.update(s, song, clk.at(0.0));  // same time: no decay
+    lt.update(s, song->info(), clk.at(0.0));  // same time: no decay
     CHECK_EQ(lt.channel(2).note, 60);
     CHECK(!lt.channel(2).on);  // cut
     CHECK_EQ(lt.channel(3).note, 61);  // the last note is kept
@@ -153,32 +189,32 @@ int main() {
     LiveTracker lt;
     Snapshot s = snap(clk, 0.0);
     s.frame.vu_mono[0] = 0.8f;
-    lt.update(s, song, clk.at(0.0));
+    lt.update(s, song->info(), clk.at(0.0));
     CHECK_EQ(lt.level(0), 0.8f);
     s = snap(clk, 0.15);
-    lt.update(s, song, clk.at(0.15));
+    lt.update(s, song->info(), clk.at(0.15));
     const float want = 0.8f * std::exp(-1.0f);
     CHECK(std::fabs(lt.level(0) - want) < 0.02f * want);
     // attack is instant even from a decayed level
     s.frame.vu_mono[0] = 0.5f;
-    lt.update(s, song, clk.at(0.15));
+    lt.update(s, song->info(), clk.at(0.15));
     CHECK_EQ(lt.level(0), 0.5f);
     // a louder frame never lowers it
     s.frame.vu_mono[0] = 0.1f;
-    lt.update(s, song, clk.at(0.15));
+    lt.update(s, song->info(), clk.at(0.15));
     CHECK_EQ(lt.level(0), 0.5f);
     // muted: 0 at once, and stays 0
     s.mute[0] = true;
     s.frame.vu_mono[0] = 0.9f;
-    lt.update(s, song, clk.at(0.16));
+    lt.update(s, song->info(), clk.at(0.16));
     CHECK_EQ(lt.level(0), 0.0f);
     s.mute[0] = false;
     s.frame.vu_mono[0] = 0.0f;
-    lt.update(s, song, clk.at(0.17));
+    lt.update(s, song->info(), clk.at(0.17));
     CHECK_EQ(lt.level(0), 0.0f);
     // pan comes from the frame, 0..1
     s.frame.pan[1] = 0.25f;
-    lt.update(s, song, clk.at(0.18));
+    lt.update(s, song->info(), clk.at(0.18));
     CHECK_EQ(lt.channel(1).pan01, 0.25f);
   }
 
@@ -193,22 +229,32 @@ int main() {
     s.frame.vu_mono[0] = 0.3f;
     s.frame.vu_mono[1] = 0.7f;
     s.frame.vu_mono[2] = 0.9f;
-    lt.update(s, song, clk.at(0.0));
+    lt.update(s, song->info(), clk.at(0.0));
     CHECK_EQ(lt.instFlash(3), 1.0f);
     CHECK(std::fabs(lt.instLevel(3) - 0.7f) < 1e-6f);  // max over the channels playing 3
     CHECK(std::fabs(lt.instLevel(4) - 0.9f) < 1e-6f);
     CHECK_EQ(lt.instLevel(5), 0.0f);
+    // channel 3 has no instrument and is loud: instLevel(0) and out-of-range numbers read 0
+    s.frame.vu_mono[3] = 0.6f;
+    s.rows.clear();
+    lt.update(s, song->info(), clk.at(0.0));
+    CHECK_EQ(lt.channel(3).ins, 0);
+    CHECK(lt.level(3) > 0.5f);
+    CHECK_EQ(lt.instLevel(0), 0.0f);
+    CHECK_EQ(lt.instLevel(-1), 0.0f);
+    CHECK_EQ(lt.instLevel(1000), 0.0f);
+    s.frame.vu_mono[3] = 0.0f;
     s.rows.clear();
     s.frame.vu_mono.fill(0.0f);
-    lt.update(s, song, clk.at(0.05));
+    lt.update(s, song->info(), clk.at(0.05));
     CHECK(std::fabs(lt.instFlash(3) - 0.8f) < 1e-5f);
-    lt.update(s, song, clk.at(0.025 + 0.05));  // dt = 25 ms: sqrt(0.8) more
+    lt.update(s, song->info(), clk.at(0.025 + 0.05));  // dt = 25 ms: sqrt(0.8) more
     CHECK(std::fabs(lt.instFlash(3) - 0.8f * std::sqrt(0.8f)) < 1e-5f);
-    lt.update(s, song, clk.at(0.7));
+    lt.update(s, song->info(), clk.at(0.7));
     CHECK(lt.instFlash(3) < 0.05f);
     // a note-on after decay is exactly 1 again
     s.rows = {ev(0, 1.0)};
-    lt.update(s, song, clk.at(0.8));
+    lt.update(s, song->info(), clk.at(0.8));
     CHECK_EQ(lt.instFlash(3), 1.0f);
     CHECK_EQ(lt.channel(0).triggers, 2);
   }
@@ -219,25 +265,25 @@ int main() {
     Snapshot s = snap(clk, 1.0);
     s.frame.pos_s = 1.05;            // 50 ms into the row = tick 2 (20 ms ticks)
     s.frame.row_start_pos_s = 1.0;
-    lt.update(s, song, clk.at(1.0));
+    lt.update(s, song->info(), clk.at(1.0));
     CHECK_EQ(lt.tick(), 2);
-    lt.update(s, song, clk.at(1.035));  // extrapolated: 85 ms -> tick 4
+    lt.update(s, song->info(), clk.at(1.035));  // extrapolated: 85 ms -> tick 4
     CHECK_EQ(lt.tick(), 4);
-    lt.update(s, song, clk.at(1.5));   // far past the row: clamped to speed-1
+    lt.update(s, song->info(), clk.at(1.5));   // far past the row: clamped to speed-1
     CHECK_EQ(lt.tick(), 5);
     s.paused = true;                   // no extrapolation while paused
-    lt.update(s, song, clk.at(1.5));
+    lt.update(s, song->info(), clk.at(1.5));
     CHECK_EQ(lt.tick(), 2);
     s.paused = false;
     s.frame.pos_s = 0.9;               // before the row start: clamped to 0
-    lt.update(s, song, clk.at(1.0));
+    lt.update(s, song->info(), clk.at(1.0));
     CHECK_EQ(lt.tick(), 0);
     s.frame.tempo = 0;                 // guarded
-    lt.update(s, song, clk.at(1.0));
+    lt.update(s, song->info(), clk.at(1.0));
     CHECK_EQ(lt.tick(), 0);
     s.frame.tempo = 250;               // 10 ms ticks: floor(30/10) = 3
     s.frame.pos_s = 1.035;
-    lt.update(s, song, clk.at(1.0));
+    lt.update(s, song->info(), clk.at(1.0));
     CHECK_EQ(lt.tick(), 3);
   }
 
@@ -250,7 +296,7 @@ int main() {
     LiveTracker lt;
     Snapshot s = snap(clk, 0.0);
     s.rows = {ev(0, 0.0), ev(1, 0.12), ev(2, 0.24), ev(3, 0.36)};
-    lt.update(s, song, clk.at(0.0));
+    lt.update(s, song->info(), clk.at(0.0));
     const auto es = lt.log().entries();
     REQUIRE(es.size() == 4);
     CHECK_EQ(es[0].code.str(), "200");
@@ -271,7 +317,7 @@ int main() {
     LiveTracker lt;
     Snapshot s = snap(clk, 0.0);
     s.rows = {ev(0, 0.5)};
-    lt.update(s, song, clk.at(0.0));
+    lt.update(s, song->info(), clk.at(0.0));
     REQUIRE(lt.log().size() == 1);
     CHECK_EQ(EventLog::label(lt.log().entries()[0].chs), std::string("01–04"));
     CHECK_EQ(lt.log().entries()[0].desc.str(), "pan L 100%");
@@ -286,7 +332,7 @@ int main() {
     LiveTracker lt;
     Snapshot s = snap(clk, 0.0);
     s.rows = {ev(0, 0.0), ev(1, 0.12), ev(2, 0.24), ev(3, 0.36)};
-    lt.update(s, song, clk.at(0.0));
+    lt.update(s, song->info(), clk.at(0.0));
     CHECK_EQ(lt.log().size(), std::size_t(3));
   }
 
@@ -298,26 +344,26 @@ int main() {
     LiveTracker lt;
     Snapshot s = snap(clk, 0.0);
     s.rows = {ev(0, 0.0), ev(1, 0.12)};
-    lt.update(s, song, clk.at(0.0));
+    lt.update(s, song->info(), clk.at(0.0));
     CHECK_EQ(lt.channel(0).triggers, 2);
     CHECK_EQ(lt.log().size(), std::size_t(1));
 
     // seek: a discontinuity row resets, then that row is processed
     s = snap(clk, 0.1);
     s.rows = {ev(1, 0.12, true)};
-    lt.update(s, song, clk.at(0.1));
+    lt.update(s, song->info(), clk.at(0.1));
     CHECK_EQ(lt.channel(0).triggers, 1);
     CHECK_EQ(lt.channel(0).note, 52);
     CHECK_EQ(lt.log().size(), std::size_t(0));
     // the logged code was forgotten: A06 logs again
     s.rows = {ev(2, 0.24)};
-    lt.update(s, song, clk.at(0.1));
+    lt.update(s, song->info(), clk.at(0.1));
     CHECK_EQ(lt.log().size(), std::size_t(1));
 
     // new song generation resets everything, including levels
     s = snap(clk, 0.2, 2);
     s.frame.vu_mono[0] = 0.0f;
-    lt.update(s, song, clk.at(0.2));
+    lt.update(s, song->info(), clk.at(0.2));
     CHECK_EQ(lt.channel(0).triggers, 0);
     CHECK_EQ(lt.channel(0).ins, 0);
     CHECK_EQ(lt.log().size(), std::size_t(0));
@@ -326,7 +372,7 @@ int main() {
     // rows of another generation are ignored
     s = snap(clk, 0.3, 2);
     s.rows = {ev(0, 0.0, false, 1)};
-    lt.update(s, song, clk.at(0.3));
+    lt.update(s, song->info(), clk.at(0.3));
     CHECK_EQ(lt.channel(0).triggers, 0);
 
     // no song: everything cleared
@@ -336,29 +382,34 @@ int main() {
     CHECK_EQ(lt.log().size(), std::size_t(0));
   }
 
-  {  // steady state allocates nothing (effects with short descriptions)
+  {  // steady state allocates nothing (including descriptions longer than the small-string buffer)
     auto song = make_song();
     put(*song, 0, 0, {49, 3, "..."});
     put(*song, 0, 1, {50, 2, "800"});
     put(*song, 1, 0, {255, 0, "C20"});
     put(*song, 1, 1, {0, 0, "225"});
+    put(*song, 2, 2, {0, 0, "A06"});  // long descriptions: "vol slide down 6" (16 chars)
+    put(*song, 3, 2, {0, 0, "A00"});
+    put(*song, 2, 3, {0, 0, "A06"});
+    put(*song, 3, 3, {0, 0, "A00"});
     LiveTracker lt;
     std::vector<Snapshot> frames;
     for (int i = 0; i < 40; ++i) {
       Snapshot s = snap(clk, i * 0.05);
       s.frame.vu_mono[0] = 0.5f;
       s.frame.pos_s = i * 0.05;
-      s.rows.reserve(2);
-      if (i % 2 == 0) s.rows = {ev(0, i * 0.05), ev(1, i * 0.05 + 0.01)};
+      s.rows.reserve(4);
+      if (i % 2 == 0) s.rows = {ev(0, i * 0.05), ev(1, i * 0.05 + 0.01), ev(2, i * 0.05 + 0.02), ev(3, i * 0.05 + 0.03)};
       frames.push_back(std::move(s));
     }
-    lt.update(frames[0], song, clk.at(0.0));  // sizes the state
+    lt.update(frames[0], song->info(), clk.at(0.0));  // sizes the state
     g_allocs = 0;
     g_counting = true;
-    for (int i = 1; i < 40; ++i) lt.update(frames[static_cast<std::size_t>(i)], song, clk.at(i * 0.05));
+    for (int i = 1; i < 40; ++i) lt.update(frames[static_cast<std::size_t>(i)], song->info(), clk.at(i * 0.05));
     g_counting = false;
     CHECK_EQ(g_allocs.load(), 0L);
     CHECK(lt.channel(0).triggers > 10);
+    CHECK_EQ(lt.log().entries()[0].desc.str(), "vol slide down 6");
   }
 
   return check::report();

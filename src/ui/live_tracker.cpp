@@ -2,8 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstring>
-#include <string>
 
 namespace modconductor::ui {
 
@@ -32,6 +30,7 @@ float LiveTracker::instFlash(int n) const {
 }
 
 float LiveTracker::instLevel(int n) const {
+  if (n < 1 || n > kLiveMaxInstruments) return 0.0f;
   float m = 0;
   for (int c = 0; c < nch_; ++c) {
     const ChannelLive& l = ch_[static_cast<std::size_t>(c)];
@@ -89,10 +88,9 @@ void LiveTracker::process_row(const SongInfo& song, const RowEvent& ev) {
     const std::uint8_t param =
         h1 >= 0 && h2 >= 0 ? static_cast<std::uint8_t>(h1 * 16 + h2) : cell.param;
     // describe() also updates the channel's effect memory (A00, 200 ...).
-    const std::string text = describe(song.family, cell.code[0], param, mem_[static_cast<std::size_t>(c)]);
     auto& buf = desc_buf_[nfx];
-    const std::size_t n = std::min(text.size(), buf.size());
-    std::memcpy(buf.data(), text.data(), n);
+    const std::size_t n = describe_into(song.family, cell.code[0], param,
+                                        mem_[static_cast<std::size_t>(c)], buf.data(), buf.size());
     fx_[nfx] = ChannelEffect{c, cell.note != 0, std::string_view(cell.code, 3), std::string_view(buf.data(), n), l.ins};
     ++nfx;
   }

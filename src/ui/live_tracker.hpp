@@ -12,9 +12,7 @@
 //     It never calls the Player or libopenmpt and never locks.
 //   - Pattern cells come from SongInfo only.
 //   - Steady-state update() allocates nothing: all state is fixed-size.
-//     (One exception: effect_text's describe() returns a std::string, which
-//     allocates for descriptions longer than the small-string buffer, for
-//     example "vol slide down 6", on rows that carry such an effect.)
+//     Effect descriptions are written by effect_text's describe_into().
 //   - No FTXUI, no libopenmpt, no drawing.
 
 #include <array>
@@ -56,9 +54,9 @@ class LiveTracker {
   const ChannelLive& channel(int ch) const;
   float level(int ch) const { return channel(ch).level; }
 
-  // n is the 1-based instrument number; 0 for out-of-range ones.
+  // n is the 1-based instrument number; 0 for n <= 0 or out of range.
   float instFlash(int n) const;
-  // Max level over the channels whose current instrument is n.
+  // Max level over the channels whose current instrument is n; 0 for n <= 0 or out of range.
   float instLevel(int n) const;
 
   // Estimated tick within the current row, in [0, speed-1].
