@@ -67,6 +67,7 @@ struct UiState {
 
   // Song map (3.1)
   int map_sel_row = 0;
+  int map_sel_mode = -1;  // MapMode map_sel_row was last expressed in; -1 = the current one
   int map_cursor = -1;  // order cursor; -1 = follow playback
   bool map_expand = false;
 
@@ -126,41 +127,15 @@ struct FrameModel {
   float volume = 1.0f;
   bool loop = false;
   // Order start times (seconds). Empty = take them from SongInfo
-  // (songOrderStarts); tests inject a synthetic table here.
+  // (order_start_s); tests inject a synthetic table here.
   std::span<const double> order_start_s;
 };
 
-// --- SongInfo fields that issue 0.4 adds --------------------------------------
-// SongInfo on main is still the 0.1 contract. These helpers read the fields
-// 0.4 adds (`order_start_s`, `groups`) when they exist and return empty values
-// until then, so the UI compiles either way. Replace them with direct field
-// access once 0.4 has merged.
-template <typename S>
-std::span<const double> songOrderStarts(const S& s) {
-  if constexpr (requires { std::span<const double>(s.order_start_s); }) {
-    return std::span<const double>(s.order_start_s);
-  } else {
-    return {};
-  }
-}
-
-template <typename S>
-int songGroupCount(const S& s) {
-  if constexpr (requires { s.groups.size(); }) {
-    return static_cast<int>(s.groups.size());
-  } else {
-    return 0;
-  }
-}
-
 // The map-row count computeLayout gets: mapRows(nch, ngroups, expand), or 4
-// without a song (or while SongInfo has no channels/groups yet).
-// TODO(0.4): until SongInfo has `groups`, a song with more than 8 channels gets
-// the 4-row layout instead of the 7-row one. Remove songGroupCount and the
-// `r > 0` fallback once 0.4 has merged.
+// without a song (or a song without channels or groups).
 inline int frameMapRows(const SongInfo* song, bool expand) {
   if (!song || song->nch <= 0) return 4;
-  const int r = mapRows(song->nch, songGroupCount(*song), expand);
+  const int r = mapRows(song->nch, static_cast<int>(song->groups.size()), expand);
   return r > 0 ? r : 4;
 }
 

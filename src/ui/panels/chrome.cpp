@@ -127,7 +127,7 @@ double songTotal(const FrameModel& m) {
 
 std::span<const double> orderStarts(const FrameModel& m) {
   if (!m.order_start_s.empty()) return m.order_start_s;
-  if (m.song) return songOrderStarts(*m.song);
+  if (m.song) return std::span<const double>(m.song->order_start_s);
   return {};
 }
 

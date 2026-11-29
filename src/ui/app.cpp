@@ -81,6 +81,7 @@ class App final : public Commands {
     poll();
     model_.now = PlayerClock::now();
     model_.snap = player_.snapshot(model_.now);  // exactly one per frame
+    resetCursorOnNewSong(model_.ui, model_.snap.song_generation, cursor_gen_);
     model_.song = player_.song();
     model_.art = player_.art();
     // While a load is in flight the snapshot still describes the old song, but
@@ -148,8 +149,18 @@ class App final : public Commands {
   void toggleFav(TrackId id) override { session_.toggle_fav(id); }
   void remove(TrackId id) override { session_.remove(id); }
   void undo() override { session_.undo(); }
-  void setMute(int ch, bool on) override { player_.set_mute(ch, on); }
-  void solo(const std::vector<int>& chs) override { player_.solo(chs); }
+  void setMute(int ch, bool on) override {
+    player_.set_mute(ch, on);
+    refreshMute();
+  }
+  void solo(const std::vector<int>& chs) override {
+    player_.solo(chs);
+    refreshMute();
+  }
+  // Keeps the frame's mute mask current so a second key press before the next tick sees the change.
+  void refreshMute() {
+    for (int ch = 0; ch < kMaxChannels; ++ch) model_.snap.mute[static_cast<std::size_t>(ch)] = player_.muted(ch);
+  }
   void setFilter(std::string_view query) override {
     if (query.empty()) session_.set_filter(nullptr);
     else session_.set_filter(make_filter(query, session_.tracks()));
@@ -207,6 +218,7 @@ class App final : public Commands {
 
   FrameModel model_;
   LiveTracker tracker_;
+  std::uint64_t cursor_gen_ = 0;
   FrameLayout layout_;
   CellGrid grid_;
   Panels panels_;
