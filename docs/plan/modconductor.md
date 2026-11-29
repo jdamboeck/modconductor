@@ -86,8 +86,8 @@ docs/design/requests/     01-effects-editor.md, 02-export-dialog.md
 2. **Timeline** (port of `buildTimeline`): walk the orders, skipping `is_order_skip_entry` and
    stopping at `is_order_stop_entry`. Pattern break (MOD/XM `D`, S3M/IT `C`) ends the pattern and
    sets the next start row. Speed/tempo (MOD/XM `F`, S3M/IT `A`/`T`) is tracked to estimate row
-   time. Order start seconds come from `get_time_at_position(o,0)` when
-   `OPENMPT_API_VERSION_AT_LEAST(0,8,0)`, else the estimate (Ubuntu 24.04 CI ships 0.7.x).
+   time. Order start seconds come from `get_time_at_position(o,0)` (libopenmpt 0.8+ is the
+   only supported version; CI on ubuntu-latest ships 0.8.x).
 3. **Notes** (port of `buildNotes`): a note-on is a note in 1..120 while the channel has an
    instrument, carrying the last instrument per channel. Length runs until the next note,
    note-off or cut, capped at 32 rows for pitched notes. Drum = the instrument's first sample
@@ -353,5 +353,5 @@ about 30 agents per stage C run.
 - **Stems drifting** from the master for IT songs with random volume/pan or NNA: all instances
   start from the same position and render the same frame counts. Tested in M8.
 - **libxmp/libopenmpt instrument mismatch** on exotic formats: compact fallback per instrument.
-- **CI libopenmpt 0.7** vs local 0.8.10: version guards around `get_time_at_position` and
-  `get_current_tempo2`.
+- **libopenmpt version:** only 0.8+ is built and tested (CI on ubuntu-latest = Ubuntu 26.04 ships
+  0.8.x, local 0.8.10). 0.7 is not supported, so no `OPENMPT_API_VERSION_AT_LEAST` guards are needed.
