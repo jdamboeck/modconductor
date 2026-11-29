@@ -14,7 +14,7 @@ namespace modconductor::ui {
 int nowPlayingMeterRows(int boxH, int nch);
 // Card height: 8 + nowPlayingMeterRows(boxH, nch).
 int nowPlayingCardHeight(int boxH, int nch);
-// Draws the card into `card`. 1.3 stub: draws nothing.
+// Draws the card into `card` = {x, y, w, 6 + meterRows}; its first row is the divider.
 void drawNowPlaying(CellGrid& g, const Rect& card, const FrameModel& m);
 
 }  // namespace modconductor::ui

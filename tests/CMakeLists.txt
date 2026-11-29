@@ -150,3 +150,7 @@ foreach(_variant 4ch 18ch)
     endforeach()
 endforeach()
 # --- end 1.5 ----------------------------------------------------------------
+
+# --- Stage C 2.2: now-playing card --------------------------------------------
+target_compile_definitions(now_playing_tests PRIVATE
+    MODCONDUCTOR_SNAPSHOT_DIR="${PROJECT_SOURCE_DIR}/docs/design/snapshots")
