@@ -358,7 +358,11 @@ Action PlaylistPanel::hitTest(const Rect& r, const MouseEvent& e, const FrameMod
   if (e.kind == MK::Drag) {
     if (m.ui.drag.owner != PanelId::Playlist || m.ui.drag.kind != kPlThumb || vis < 3 || !bar.maxS) return {};
     const int range = bar.trackH - bar.th;
-    if (range <= 0) return {};
+    if (range <= 0) {
+      // No room for the thumb to travel: map the pointer row across the whole bar.
+      const int i = clamp(e.y - top, 0, vis - 1);
+      return panelAction(kPlScrollTo, clamp(roundHalfUp(static_cast<double>(i) * bar.maxS / (vis - 1)), 0, bar.maxS));
+    }
     // Absolute mapping: the thumb centre follows the pointer row.
     const int ty = clamp(e.y - (y + 3 + 1) - bar.th / 2, 0, range);
     return panelAction(kPlScrollTo, clamp(roundHalfUp(static_cast<double>(ty) * bar.maxS / range), 0, bar.maxS));
@@ -381,7 +385,8 @@ Action PlaylistPanel::hitTest(const Rect& r, const MouseEvent& e, const FrameMod
   if (py == y + h - 2 && h - 2 > 2) {  // footer
     if (m.session.undo_depth() > 0) {
       const int u0 = x + 2 + cpCount(removedLead(m.session.undo_depth()));
-      if (px >= u0 && px < u0 + 6) return panelAction(kPlUndo);
+      // A double-click must not repeat the action on the next entry or undo level.
+      if (px >= u0 && px < u0 + 6) return e.clicks >= 2 ? Action{} : panelAction(kPlUndo);
     }
     return {};
   }
@@ -406,6 +411,7 @@ Action PlaylistPanel::hitTest(const Rect& r, const MouseEvent& e, const FrameMod
     return panelAction(e.clicks >= 2 && e.kind == MK::Press ? kPlPlay : kPlSelect, id);
   }
   if (L.kind == PlLine::Kind::Line1) {
+    if (e.clicks >= 2) return {};  // a double-click must not repeat fav/delete on the next entry
     if (px == x + w - 8) return panelAction(kPlFav, id);
     if (px == x + w - 6) return panelAction(kPlDelete, id);
   }

@@ -365,7 +365,8 @@ void hitTests() {
   CHECK(hit(26, 8).none());                                    // no star on line 2
   CHECK(hit(5, 7, 2).code == kPlPlay && hit(5, 7, 2).a == 1);  // double click plays
   CHECK(hit(5, 8, 2).code == kPlPlay);
-  CHECK(hit(26, 5, 2).code == kPlFav);
+  CHECK(hit(26, 5, 2).none());   // double-click on * / x must not repeat
+  CHECK(hit(28, 5, 2).none());
 
   // Scrollbar: arrows at rows 4 and 20, track 5..19, thumb 7 tall at the top.
   CHECK(hit(32, 4).code == kPlScroll && hit(32, 4).a == -2);
@@ -751,6 +752,26 @@ void mouseTests() {
     up.y = 0;
     rig.mouse(up, 40ms);
     CHECK(!rig.m.ui.drag.active());
+  }
+  {  // Thumb drag with no room for the thumb to travel (vis 3): pointer maps proportionally.
+    Rig rig(44, 18, 4);
+    const Rect pr = rig.L.layout.playlist;
+    const int sx = pr.x + pr.w - 2, top = pr.y + 3;
+    rig.mouse(press(sx, top + 1), 0ms);
+    CHECK(rig.m.ui.drag.owner == PanelId::Playlist && rig.m.ui.drag.kind == kPlThumb);
+    MouseEvent d;
+    d.kind = MK::Drag;
+    d.x = sx;
+    d.y = top + 2;
+    rig.mouse(d, 10ms);
+    const int bottom = rig.m.ui.pl_scroll;
+    CHECK(bottom > 0);
+    d.y = top;
+    rig.mouse(d, 20ms);
+    CHECK_EQ(rig.m.ui.pl_scroll, 0);
+    d.y = top + 1;
+    rig.mouse(d, 30ms);
+    CHECK(rig.m.ui.pl_scroll > 0 && rig.m.ui.pl_scroll < bottom);
   }
   {  // Undo link and the search hint.
     Rig rig(96, 32, 4);
