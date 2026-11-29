@@ -204,13 +204,14 @@ std::shared_ptr<const SongInfo> build_song_info(openmpt::module& mod, const Inst
     int brk = -1, jump = -1;
     if (start >= pat.rows) start = 0;
     for (int r = start; r < pat.rows; ++r) {
+      bool speed0 = false;
       for (int c = 0; c < nch; ++c) {
         const Cell& cell = s.cell(p, r, c);
         if (cell.fx == 0 && cell.param == 0) continue;
         switch (classify(s.family, cell.code[0], cell.param)) {
           case FxKind::Speed:
             if (s.family == FxFamily::ModXm) {
-              if (cell.param == 0) stop = true;
+              if (cell.param == 0) speed0 = true;
               else speed = cell.param;
             } else if (cell.param != 0) {
               speed = cell.param;
@@ -223,6 +224,19 @@ std::shared_ptr<const SongInfo> build_song_info(openmpt::module& mod, const Inst
           case FxKind::PositionJump: jump = cell.param; break;
           default: break;
         }
+      }
+      // Speed 0 in the MOD/XM family. The reference engine always stops here, but libopenmpt
+      // (the source of truth) does not: probed with libopenmpt 0.8, a speed-0 effect in
+      // MOD and XM is ignored and playback runs on to the end of the song, as it does for
+      // S3M/IT A00. So the timeline stops only if libopenmpt itself has nothing after this
+      // row: the next position (next row, or row 0 of the next order) is unreachable
+      // (time -1) or not later than this row. Rows that also break or jump keep their own rule.
+      if (speed0 && brk < 0 && jump < 0) {
+        const bool last_row = r + 1 >= pat.rows;
+        const double here = mod.get_time_at_position(o, r);
+        const double next = last_row ? mod.get_time_at_position(o + 1, 0)
+                                     : mod.get_time_at_position(o, r + 1);
+        if (here >= 0 && (next < 0 || next <= here)) stop = true;
       }
       TimelineRow row;
       row.order = o;

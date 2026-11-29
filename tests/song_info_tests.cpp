@@ -152,15 +152,30 @@ int main() {
     CHECK_EQ(si->order_start_s.size(), std::size_t(1));
   }
 
-  // F00 stops the timeline.
+  // F00 (speed 0): libopenmpt ignores it in MODs, so the timeline runs on past it, both in
+  // the middle of a song and in the last order, and matches duration_s within one row.
+  {
+    for (int where = 0; where < 2; ++where) {
+      ModuleSpec spec = base(1, {0, 1});
+      spec.patterns[where].at(5, 2) = {0, 0, 'F', 0x00};
+      const auto si = build(spec);
+      CHECK_EQ(int(si->timeline.size()), 128);
+      CHECK_EQ(si->order_first_row[1], 64);
+      const double row_s = 6 * 2.5 / 125;
+      CHECK(std::abs(si->duration_s - si->timeline_total_s) <= row_s + 1e-6);
+      CHECK(si->timeline_total_s > 15.0);
+      CHECK(si->order_start_s[1] > si->order_start_s[0]);
+    }
+  }
+
+  // F00 on the very last row of the last order: libopenmpt has no later position, so the
+  // timeline stops there (same length as without it) and still matches duration_s.
   {
     ModuleSpec spec = base(1, {0, 1});
-    spec.patterns[0].at(5, 2) = {0, 0, 'F', 0x00};
+    spec.patterns[1].at(63, 0) = {0, 0, 'F', 0x00};
     const auto si = build(spec);
-    CHECK_EQ(int(si->timeline.size()), 6);
-    CHECK_EQ(si->order_first_row[1], -1);
-    // the unvisited order takes the next visited start; none follows, so the total
-    CHECK(si->order_start_s[1] >= si->order_start_s[0]);
+    CHECK_EQ(int(si->timeline.size()), 128);
+    CHECK(std::abs(si->duration_s - si->timeline_total_s) <= 6 * 2.5 / 125 + 1e-6);
   }
 
   // Position jump: forward continues, backward ends the timeline.
