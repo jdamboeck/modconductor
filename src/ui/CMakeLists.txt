@@ -25,6 +25,10 @@ add_library(modconductor_ui STATIC
     panels/pulse.cpp
     panels/log.cpp
     # end 1.3
+    # 1.4: LiveTracker and the event log
+    live_tracker.cpp
+    event_log.cpp
+    # end 1.4
 )
 target_include_directories(modconductor_ui PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(modconductor_ui

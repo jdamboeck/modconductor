@@ -117,6 +117,12 @@ modconductor_add_test(harmony_tests       SOURCES harmony_tests.cpp       LIBS m
 target_compile_definitions(playlist_tests PRIVATE
     MODCONDUCTOR_SNAPSHOT_DIR="${PROJECT_SOURCE_DIR}/docs/design/snapshots")
 
+# --- Stage B2 1.4: LiveTracker and EventLog -----------------------------------
+modconductor_add_test(log_tests          SOURCES log_tests.cpp          LIBS modconductor_ui)
+modconductor_add_test(live_tracker_tests SOURCES live_tracker_tests.cpp LIBS modconductor_ui)
+modconductor_add_test(live_tracker_song_tests SOURCES live_tracker_song_tests.cpp LIBS modconductor_ui NEEDS_SONG)
+# --- end 1.4 ------------------------------------------------------------------
+
 # --- Stage B2 1.5: golden test harness ---------------------------------------
 # golden_selftest needs no song; golden_tests renders the frozen state at 7 sizes
 # for 4ch and 18ch (14 ctest cases from one executable, skipped without

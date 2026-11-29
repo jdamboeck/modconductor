@@ -93,6 +93,24 @@ int main() {
   CHECK(classify(S, 'A', 6) == FxKind::Speed);
   CHECK(classify(S, 'Z', 0) == FxKind::Other);
 
+  {  // describe_into matches describe (text and memory), and truncates safely
+    const struct { FxFamily f; char fx; int p; } cases[] = {
+        {X, '2', 0x25}, {X, 'A', 0x06}, {X, 'A', 0}, {X, '8', 0}, {X, 'C', 64}, {X, 'D', 0},
+        {X, 'H', 0x11}, {X, 'F', 6},    {S, 'D', 0x0F}, {S, 'X', 0xFF}, {X, 'Z', 0}};
+    FxMemory a, b;
+    for (const auto& c : cases) {
+      char buf[32];
+      const std::size_t n = describe_into(c.f, c.fx, static_cast<std::uint8_t>(c.p), a, buf, sizeof buf);
+      CHECK_EQ(std::string(buf, n), d(c.f, c.fx, c.p, b));
+      CHECK_EQ(a.vol_slide, b.vol_slide);
+      CHECK_EQ(a.porta, b.porta);
+    }
+    char small[5];
+    FxMemory m;
+    CHECK_EQ(describe_into(X, 'D', 0, m, small, sizeof small), std::size_t(4));
+    CHECK_EQ(describe_into(X, 'D', 0, m, small, 0), std::size_t(0));
+  }
+
   CHECK(family_from_type("mod") == X);
   CHECK(family_from_type("xm") == X);
   CHECK(family_from_type("s3m") == S);

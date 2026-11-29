@@ -6,8 +6,8 @@
 // mutable UI state the input dispatcher changes between frames; it is declared
 // complete here so that stage C issues need no shared-header edits.
 //
-// No FTXUI and no direct libopenmpt include here. (core/player.hpp, which
-// defines Snapshot, still pulls libopenmpt in transitively; see the 1.3 PR.)
+// No FTXUI and no libopenmpt include here (Snapshot, Frame and RowEvent live in
+// core/snapshot.hpp).
 
 #include <cstdint>
 #include <optional>
@@ -16,8 +16,8 @@
 #include <vector>
 
 #include "core/library.hpp"
-#include "core/player.hpp"
 #include "core/session.hpp"
+#include "core/snapshot.hpp"
 #include "core/song_info.hpp"
 #include "ui/layout.hpp"
 #include "ui/text_input.hpp"
@@ -28,7 +28,7 @@ struct InstrumentArt;
 
 namespace modconductor::ui {
 
-// 1.4 adds src/ui/live_tracker.hpp; until then panels only see a null pointer.
+// Defined in ui/live_tracker.hpp (1.4); null when no song is tracked.
 class LiveTracker;
 
 enum class PanelId : std::uint8_t { Playlist, SongMap, Instruments, Stage, Harmony, Pulse, Log, Chrome, None };
