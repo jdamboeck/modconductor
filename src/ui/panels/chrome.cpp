@@ -200,7 +200,10 @@ TransportGeom drawTransport(CellGrid& g, const FrameModel& m, std::vector<Hit>& 
   h.action.owner = PanelId::Chrome;
   h.action.capture = true;
   if (n > 0) {
-    for (int o = 0; o < n; ++o) {
+    // Last order first: where orders share a column (an unvisited order takes
+    // the next one's start), the first match, i.e. the later order, wins, as
+    // the later hit lies on top in the reference.
+    for (int o = n - 1; o >= 0; --o) {
       const int a = transportTickX(t, starts[o]);
       const int b = o + 1 < n ? transportTickX(t, starts[o + 1]) : x1;
       h.r = Rect{a, y, std::max(1, b - a), 1};

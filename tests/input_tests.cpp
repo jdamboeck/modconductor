@@ -394,6 +394,25 @@ void dragTests() {
     f.mouse(MK::Release, 0, t.y, f.t0 + 40ms);
     CHECK(!f.m.ui.drag.active());
   }
+  // Orders sharing a column (an unvisited order takes the next start): a
+  // click on the shared tick jumps to the later order.
+  {
+    Fixture f(96, 32);
+    const std::vector<double> starts = {0, 25, 25, 75};
+    f.m.order_start_s = starts;
+    f.redraw();
+    const TransportGeom t = f.L.transport;
+    const int shared = transportTickX(t, 25);
+    f.mouse(MK::Press, shared, t.y, f.t0);
+    CHECK_EQ(f.cmd.last(), std::string("seekOrder 2"));
+    f.mouse(MK::Release, shared, t.y, f.t0 + 10ms);
+    f.mouse(MK::Press, shared + 1, t.y, f.t0 + 1s);
+    CHECK_EQ(f.cmd.last(), std::string("seekOrder 2"));
+    f.mouse(MK::Release, 0, t.y, f.t0 + 1s + 10ms);
+    f.mouse(MK::Press, shared - 1, t.y, f.t0 + 2s);
+    CHECK_EQ(f.cmd.last(), std::string("seekOrder 0"));
+    f.mouse(MK::Release, 0, t.y, f.t0 + 2s + 10ms);
+  }
   // [ || ] click -> togglePause.
   {
     Fixture f(96, 32);

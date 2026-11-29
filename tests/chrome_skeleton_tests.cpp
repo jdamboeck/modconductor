@@ -211,8 +211,8 @@ void transportTests() {
 
       // Synthetic order table and position, derived from the snapshot's ticks
       // and playhead: start = (column - x0 + 0.5) / bw * total. (The 18ch
-      // snapshots show 15 ticks: the reference's last order start falls
-      // outside the bar.)
+      // snapshots show 15 ticks: two orders share a column, so the current
+      // order 07 is the 6th visible tick there.)
       std::vector<double> starts;
       int headCol = -1, cur = -1;
       for (int x = x0; x < x1 + 1; ++x) {
@@ -260,10 +260,17 @@ void transportTests() {
 
       // Hit spans: order o from its tick to the next tick (the last to x1),
       // at least one cell wide; SeekOrder with capture.
-      std::vector<const Hit*> spans;
-      for (const Hit& h : L.hits)
-        if (h.owner == PanelId::Chrome && h.action.kind == Action::Kind::SeekOrder) spans.push_back(&h);
-      REQUIRE(static_cast<int>(spans.size()) == n);
+      std::vector<const Hit*> spans(n, nullptr);
+      int nspans = 0;
+      for (const Hit& h : L.hits) {
+        if (h.owner == PanelId::Chrome && h.action.kind == Action::Kind::SeekOrder) {
+          ++nspans;
+          REQUIRE(h.action.a >= 0 && h.action.a < n);
+          spans[h.action.a] = &h;
+        }
+      }
+      REQUIRE(nspans == n);
+      for (const Hit* h : spans) REQUIRE(h != nullptr);
       for (int o = 0; o < n; ++o) {
         const int a = transportTickX(L.transport, starts[o]);
         const int b = o + 1 < n ? transportTickX(L.transport, starts[o + 1]) : x1;
