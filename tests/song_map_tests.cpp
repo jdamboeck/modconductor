@@ -337,9 +337,19 @@ void keyTests() {
   // Channel 9 (index 8) belongs to group 5-12 (row 2).
   ui.map_expand = true;
   ui.map_sel_row = 8;
+  ui.map_sel_mode = -1;  // set directly, so it is in the current mode
   m.ui = ui;
   p.onKey(KeyEvent::character(U'g'), rx, m, ui, cmd);
   CHECK_EQ(ui.map_sel_row, 2);
+
+  // A mode change without g (resize): the selection follows the channel, not the row number.
+  ui.map_expand = false;
+  ui.map_sel_row = 8;
+  ui.map_sel_mode = static_cast<int>(MapMode::Channels);
+  m.ui = ui;
+  m.layout = computeLayout(180, 54, frameMapRows(song.get(), false));
+  p.onKey(KeyEvent::of(KeyEvent::Key::Down), mapRect(m), m, ui, cmd);  // groups now: channel 9 is in group row 2
+  CHECK_EQ(ui.map_sel_row, 3);
 
   // Summary mode (expanded and too short): s does nothing, m toggles every channel.
   FrameModel ms = makeModel(song, 100, 12);

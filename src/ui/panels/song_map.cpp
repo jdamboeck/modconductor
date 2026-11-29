@@ -63,6 +63,26 @@ bool isMuted(const FrameModel& m, int ch) {
 
 // --- pure helpers --------------------------------------------------------------
 
+namespace {
+// The selected row re-expressed for `to` when the mode changed without `g` (for example a resize).
+int remapSel(const SongInfo& s, int sel, int from, MapMode to) {
+  sel = std::max(0, sel);
+  if (from < 0 || from == static_cast<int>(to)) return sel;
+  const MapMode f = static_cast<MapMode>(from);
+  if (f == MapMode::Groups && to == MapMode::Channels)
+    return sel < static_cast<int>(s.groups.size()) ? s.groups[static_cast<std::size_t>(sel)].from : 0;
+  if (f == MapMode::Channels && to == MapMode::Groups) {
+    int gi = 0;
+    for (int i = 0; i < static_cast<int>(s.groups.size()); ++i) {
+      const Group& gr = s.groups[static_cast<std::size_t>(i)];
+      if (sel >= gr.from && sel <= gr.to) gi = i;
+    }
+    return gi;
+  }
+  return 0;  // to or from the summary
+}
+}  // namespace
+
 MapGeometry mapGeometry(int w, int h, int nch, int nGroups, int nOrders, int cur, int cursor, bool expand) {
   MapGeometry g;
   const int avail = h - 3;
@@ -249,7 +269,7 @@ void SongMapPanel::draw(CellGrid& g, const Rect& r, const FrameModel& m) const {
   if (geo.showRight) g.text(cx0 + geo.n * cw - 1, Y + 1, "›", pal::dim);
 
   const int curSlice = slice_of(cp.row, cp.pattern_rows);
-  const int sel = clamp(m.ui.map_sel_row, 0, static_cast<int>(cache.rows.size()) - 1);
+  const int sel = clamp(remapSel(s, m.ui.map_sel_row, m.ui.map_sel_mode, geo.mode), 0, static_cast<int>(cache.rows.size()) - 1);
   const Rgb hereBg = mix(pal::bg, pal::hi, 0.25);
 
   for (int gi = 0; gi < static_cast<int>(cache.rows.size()); ++gi) {
@@ -377,7 +397,7 @@ void SongMapPanel::toggleExpand(const Rect& r, const FrameModel& m, UiState& ui)
   }
   const MapGeometry now = mapGeometry(nr.w, nr.h, s.nch, static_cast<int>(s.groups.size()), numOrders(s), cp.order,
                                       cp.order, expand);
-  const int sel = std::max(0, ui.map_sel_row);
+  const int sel = remapSel(s, ui.map_sel_row, ui.map_sel_mode, old.mode);
   if (old.mode == MapMode::Groups && now.mode == MapMode::Channels) {
     ui.map_sel_row = sel < static_cast<int>(s.groups.size()) ? s.groups[static_cast<std::size_t>(sel)].from : 0;
   } else if (old.mode == MapMode::Channels && now.mode == MapMode::Groups) {
@@ -390,6 +410,7 @@ void SongMapPanel::toggleExpand(const Rect& r, const FrameModel& m, UiState& ui)
   } else if (old.mode == MapMode::Summary || now.mode == MapMode::Summary) {
     ui.map_sel_row = 0;
   }
+  ui.map_sel_mode = static_cast<int>(now.mode);
   ui.map_expand = expand;
 }
 
@@ -412,7 +433,9 @@ bool SongMapPanel::onKey(const KeyEvent& e, const Rect& r, const FrameModel& m, 
       mapGeometry(r.w, r.h, s.nch, static_cast<int>(s.groups.size()), no, cp.order, cursor, ui.map_expand);
   const Cache& cache = cacheFor(m, geo.mode);
   const int rows = static_cast<int>(cache.rows.size());
-  const int sel = clamp(ui.map_sel_row, 0, std::max(0, rows - 1));
+  const int sel = clamp(remapSel(s, ui.map_sel_row, ui.map_sel_mode, geo.mode), 0, std::max(0, rows - 1));
+  ui.map_sel_row = sel;
+  ui.map_sel_mode = static_cast<int>(geo.mode);
 
   switch (e.key) {
     case K::Up: ui.map_sel_row = std::max(0, sel - 1); return true;
@@ -449,14 +472,25 @@ bool SongMapPanel::onKey(const KeyEvent& e, const Rect& r, const FrameModel& m, 
 }
 
 void SongMapPanel::apply(const Action& a, const Rect& r, const FrameModel& m, UiState& ui, Commands& cmd) {
+  // A clicked row index is in the mode the box is drawn in now.
+  const auto selectRow = [&](int row) {
+    ui.map_sel_row = row;
+    ui.map_sel_mode = -1;
+    if (m.song && m.song->nch > 0 && numOrders(*m.song) > 0) {
+      const CurPos cp = curPos(m, *m.song);
+      ui.map_sel_mode = static_cast<int>(mapGeometry(r.w, r.h, m.song->nch, static_cast<int>(m.song->groups.size()),
+                                                     numOrders(*m.song), cp.order, cp.order, ui.map_expand)
+                                             .mode);
+    }
+  };
   switch (a.code) {
     case kMapSelect:
       ui.focus = Focus::SongMap;
-      ui.map_sel_row = a.a;
+      selectRow(a.a);
       break;
     case kMapCell:
       ui.focus = Focus::SongMap;
-      ui.map_sel_row = a.a;
+      selectRow(a.a);
       cmd.seekOrder(a.b);
       break;
     case kMapToggleExpand:

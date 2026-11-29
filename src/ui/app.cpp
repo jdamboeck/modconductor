@@ -148,8 +148,18 @@ class App final : public Commands {
   void toggleFav(TrackId id) override { session_.toggle_fav(id); }
   void remove(TrackId id) override { session_.remove(id); }
   void undo() override { session_.undo(); }
-  void setMute(int ch, bool on) override { player_.set_mute(ch, on); }
-  void solo(const std::vector<int>& chs) override { player_.solo(chs); }
+  void setMute(int ch, bool on) override {
+    player_.set_mute(ch, on);
+    refreshMute();
+  }
+  void solo(const std::vector<int>& chs) override {
+    player_.solo(chs);
+    refreshMute();
+  }
+  // Keeps the frame's mute mask current so a second key press before the next tick sees the change.
+  void refreshMute() {
+    for (int ch = 0; ch < kMaxChannels; ++ch) model_.snap.mute[static_cast<std::size_t>(ch)] = player_.muted(ch);
+  }
   void setFilter(std::string_view query) override {
     if (query.empty()) session_.set_filter(nullptr);
     else session_.set_filter(make_filter(query, session_.tracks()));

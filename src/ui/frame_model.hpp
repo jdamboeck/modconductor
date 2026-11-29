@@ -67,6 +67,7 @@ struct UiState {
 
   // Song map (3.1)
   int map_sel_row = 0;
+  int map_sel_mode = -1;  // MapMode map_sel_row was last expressed in; -1 = the current one
   int map_cursor = -1;  // order cursor; -1 = follow playback
   bool map_expand = false;
 

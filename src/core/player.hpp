@@ -102,6 +102,7 @@ class Player {
   void set_mute(int ch, bool on);
   void solo(const std::vector<int>& chs);  // mutes every other channel; empty clears
 
+  bool muted(int ch) const { return ch >= 0 && ch < kMaxChannels && mute_[static_cast<std::size_t>(ch)]; }
   bool paused() const { return paused_; }
   bool loop() const { return loop_; }
   float volume() const { return volume_.load(std::memory_order_relaxed); }
