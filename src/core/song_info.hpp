@@ -99,4 +99,17 @@ std::string chan_list(const std::vector<int>& chans);
 
 std::shared_ptr<const SongInfo> build_song_info(openmpt::module& mod, const InstrumentArt* art);
 
+// Test-only build options (the golden harness, 1.5). Production code never sets them.
+struct SongInfoOptions {
+  // 0-based source channels to keep, in output order (the CHANNEL_PICK block of the
+  // reference Engine; {0,3,4,16} gives the 4ch snapshots). Applied right after the
+  // pattern copy and before the timeline, notes and analysis, so `nch` and every
+  // derived table describe the picked channels. Empty = keep all channels.
+  // Out-of-range entries throw std::out_of_range.
+  std::vector<int> channel_pick;
+};
+
+std::shared_ptr<const SongInfo> build_song_info(openmpt::module& mod, const InstrumentArt* art,
+                                                const SongInfoOptions& options);
+
 }  // namespace modconductor
