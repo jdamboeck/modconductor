@@ -1,13 +1,17 @@
 // harmony_tests: detectChord templates, the block font and the Harmony panel (plan 5.4).
 // Needs no song.
 
+#include <memory>
 #include <string>
 #include <vector>
 
 #include "support/check.hpp"
+#include "ui/frame_model.hpp"
 #include "ui/harmony.hpp"
+#include "ui/live_tracker.hpp"
 #include "ui/panels/harmony.hpp"
 
+using namespace modconductor;
 using namespace modconductor::ui;
 using namespace modconductor::ui::harmony;
 
@@ -36,6 +40,53 @@ std::string rowText(const CellGrid& g, int x, int y, int n) {
   for (int i = 0; i < n; ++i) appendUtf8(s, g.get(x + i, y).ch);
   return s;
 }
+
+// A frame model whose LiveTracker holds one note-on per channel (note, instrument,
+// level), driven through update() with a synthetic one-row snapshot.
+struct Rig {
+  std::shared_ptr<SongInfo> song;
+  LiveTracker live;
+  FrameModel m;
+
+  Rig(const std::vector<int>& notes, const std::vector<int>& ins, float level,
+      std::vector<int> drums, const std::string& key) {
+    const int nch = static_cast<int>(notes.size());
+    song = std::make_shared<SongInfo>();
+    song->nch = nch;
+    song->nins = 8;
+    song->npat = 1;
+    song->norders = 1;
+    song->drums = std::move(drums);
+    song->key = key;
+    song->ch_ins.assign(static_cast<std::size_t>(nch), 0);
+    Pattern pat;
+    pat.rows = 1;
+    pat.cells.resize(static_cast<std::size_t>(nch));
+    for (int c = 0; c < nch; ++c) {
+      auto& cell = pat.cells[static_cast<std::size_t>(c)];
+      cell.note = static_cast<std::uint8_t>(notes[static_cast<std::size_t>(c)]);
+      cell.ins = static_cast<std::uint8_t>(ins[static_cast<std::size_t>(c)]);
+    }
+    song->patterns.push_back(std::move(pat));
+
+    Snapshot& s = m.snap;
+    s.has_song = true;
+    s.has_frame = true;
+    s.song_generation = 1;
+    s.nch = nch;
+    s.frame.generation = 1;
+    s.frame.nch = nch;
+    s.frame.tempo = 125;
+    s.frame.speed = 6;
+    for (int c = 0; c < nch; ++c) s.frame.vu_mono[static_cast<std::size_t>(c)] = level;
+    RowEvent ev;
+    ev.generation = 1;
+    s.rows.push_back(ev);
+    m.song = song;
+    live.update(s, m.song, TimePoint{});
+    m.live = &live;
+  }
+};
 
 }  // namespace
 
@@ -166,6 +217,38 @@ int main() {
     const int pcw = (60 - 4) / 12;
     CHECK_EQ(pcw, 4);
     CHECK_EQ(rowText(g, 2 + pcw, 13, 2), "C#");
+  }
+
+  // HarmonyPanel::draw: live channels -> voices, the drum flag (1-based instrument
+  // numbers) and the song key on the border.
+  {
+    // Am7 on instruments 1..4; instrument 5 is a drum and plays E-3 (would add a tone).
+    Rig rig({A, A + 3, A + 7, A + 10, E}, {1, 2, 3, 4, 5}, 0.8f, {5}, "A minor");
+    CellGrid g(60, 20);
+    p.draw(g, Rect{0, 0, 44, 15}, rig.m);
+    CHECK_EQ(rowText(g, 44 - 3 - 7, 0, 7), "A minor");
+    CHECK_EQ(rowText(g, 3, 8, 19), "minor 7th · A C E G");
+    // Same notes with the drum flag on instrument 4 instead: G is silenced, so no Am7.
+    Rig off({A, A + 3, A + 7, A + 10, E}, {1, 2, 3, 4, 5}, 0.8f, {4}, "A minor");
+    CellGrid g2(60, 20);
+    p.draw(g2, Rect{0, 0, 44, 15}, off.m);
+    CHECK(rowText(g2, 3, 8, 19) != "minor 7th · A C E G");
+  }
+  {
+    // Only drums (instrument 1 flagged): no pitched notes, and with a null song/live too.
+    Rig rig({C, E}, {1, 1}, 0.9f, {1}, "");
+    CellGrid g(60, 20);
+    p.draw(g, Rect{0, 0, 44, 15}, rig.m);
+    CHECK_EQ(rowText(g, 3, 2, 18), "(no pitched notes)");
+    // Silent channels: same.
+    Rig quiet({C, E, G}, {1, 1, 1}, 0.0f, {}, "C major");
+    CellGrid g2(60, 20);
+    p.draw(g2, Rect{0, 0, 44, 15}, quiet.m);
+    CHECK_EQ(rowText(g2, 3, 2, 18), "(no pitched notes)");
+    FrameModel empty;
+    CellGrid g3(60, 20);
+    p.draw(g3, Rect{0, 0, 44, 15}, empty);
+    CHECK_EQ(rowText(g3, 3, 2, 18), "(no pitched notes)");
   }
   return check::report();
 }
