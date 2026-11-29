@@ -1,0 +1,255 @@
+#include "golden/compare.hpp"
+
+#include <algorithm>
+#include <cstdio>
+#include <set>
+
+namespace modconductor::golden {
+
+std::u32string decodeLine(std::string_view s) {
+  std::u32string out;
+  std::size_t i = 0;
+  while (i < s.size()) out.push_back(ui::decodeUtf8(s, i));
+  return out;
+}
+
+std::string encodeLine(std::u32string_view line) {
+  std::string out;
+  for (char32_t c : line) ui::appendUtf8(out, c);
+  return out;
+}
+
+Screen decodeScreen(std::string_view text) {
+  Screen s;
+  std::size_t pos = 0;
+  while (pos < text.size()) {
+    const std::size_t nl = text.find('\n', pos);
+    const std::size_t end = nl == std::string_view::npos ? text.size() : nl;
+    s.push_back(decodeLine(text.substr(pos, end - pos)));
+    if (nl == std::string_view::npos) break;
+    pos = nl + 1;
+  }
+  return s;
+}
+
+std::string encodeScreen(const Screen& s) {
+  std::string out;
+  for (const std::u32string& l : s) {
+    out += encodeLine(l);
+    out += '\n';
+  }
+  return out;
+}
+
+Screen screenOf(const ui::CellGrid& g) {
+  Screen s(static_cast<std::size_t>(g.height()));
+  for (int y = 0; y < g.height(); ++y) {
+    std::u32string& l = s[static_cast<std::size_t>(y)];
+    for (int x = 0; x < g.width(); ++x) l.push_back(g.get(x, y).ch);
+  }
+  return s;
+}
+
+std::string checkSnapshotShape(std::string_view text, int cols, int rows) {
+  if (text.empty() || text.back() != '\n') return "does not end with a newline";
+  const Screen s = decodeScreen(text);
+  if (static_cast<int>(s.size()) != rows)
+    return "has " + std::to_string(s.size()) + " lines, expected " + std::to_string(rows);
+  for (std::size_t i = 0; i < s.size(); ++i) {
+    if (static_cast<int>(s[i].size()) != cols)
+      return "line " + std::to_string(i) + " has " + std::to_string(s[i].size()) + " code points, expected " +
+             std::to_string(cols);
+  }
+  return {};
+}
+
+// --- L1 -----------------------------------------------------------------------
+
+namespace {
+
+bool isDigit(char32_t c) { return c >= U'0' && c <= U'9'; }
+
+// "d:dd" at x.
+bool timeAt(const std::u32string& row, int x) {
+  if (x < 0 || x + 4 > static_cast<int>(row.size())) return false;
+  const auto at = [&](int i) { return row[static_cast<std::size_t>(x + i)]; };
+  return isDigit(at(0)) && at(1) == U':' && isDigit(at(2)) && isDigit(at(3));
+}
+
+}  // namespace
+
+std::vector<std::string> checkTransportRow(const std::u32string& row, const TransportExpect& e) {
+  std::vector<std::string> bad;
+  const int W = static_cast<int>(row.size());
+  if (static_cast<int>(e.tick_x.size()) != e.norders)
+    bad.push_back("expected " + std::to_string(e.norders) + " ticks, the frame has " + std::to_string(e.tick_x.size()));
+  if (!timeAt(row, 1)) bad.push_back("no elapsed time (m:ss) at x=1");
+  if (!timeAt(row, W - 6)) bad.push_back("no total time (m:ss) at x=" + std::to_string(W - 6));
+
+  // Later orders overwrite earlier ones that share a column; the playhead covers its column.
+  std::set<int> tick_cols;
+  int heavy_col = -1;
+  for (int o = 0; o < static_cast<int>(e.tick_x.size()); ++o) {
+    const int c = e.tick_x[static_cast<std::size_t>(o)];
+    tick_cols.insert(c);
+    if (o == e.cur) heavy_col = c;
+  }
+  bool heavy_visible = heavy_col >= 0 && heavy_col != e.head_x;
+  for (int o = e.cur + 1; o < static_cast<int>(e.tick_x.size()); ++o)
+    if (e.tick_x[static_cast<std::size_t>(o)] == heavy_col) heavy_visible = false;
+  tick_cols.erase(e.head_x);
+
+  int light = 0, heavy = 0, blocks = 0;
+  for (int x = 0; x < W; ++x) {
+    const char32_t c = row[static_cast<std::size_t>(x)];
+    const bool want_tick = tick_cols.count(x) > 0;
+    if (c == U'╵' || c == U'┃') {
+      (c == U'╵' ? light : heavy)++;
+      if (!want_tick) bad.push_back("unexpected tick at x=" + std::to_string(x));
+    } else if (want_tick) {
+      bad.push_back("no tick at x=" + std::to_string(x));
+    }
+    if (c == U'█') {
+      ++blocks;
+      if (x != e.head_x) bad.push_back("playhead at x=" + std::to_string(x) + ", expected " + std::to_string(e.head_x));
+    }
+  }
+  if (blocks != 1) bad.push_back("expected exactly one playhead block, found " + std::to_string(blocks));
+  if (heavy != (heavy_visible ? 1 : 0))
+    bad.push_back("expected " + std::to_string(heavy_visible ? 1 : 0) + " heavy tick(s), found " +
+                  std::to_string(heavy));
+  if (light + heavy != static_cast<int>(tick_cols.size()))
+    bad.push_back("expected " + std::to_string(tick_cols.size()) + " tick glyphs, found " +
+                  std::to_string(light + heavy));
+  return bad;
+}
+
+// --- comparator ---------------------------------------------------------------
+
+namespace {
+
+bool isBorderGlyph(char32_t c) {
+  return c == U'┌' || c == U'┐' || c == U'└' || c == U'┘' || c == U'─' || c == U'│';
+}
+
+// The cells a stub region compares: on the region's frame and either a plain border glyph in the
+// snapshot or part of the left title (from x+2 to the first border run after it). What else
+// sits on the frame (a right-aligned title, scroll markers) is panel content.
+bool isFrameCell(const RegionCells& rc, const Screen& want, int x, int y) {
+  if (!onFrame(rc, x, y)) return false;
+  const std::u32string& line = want[static_cast<std::size_t>(y)];
+  if (isBorderGlyph(line[static_cast<std::size_t>(x)])) return true;
+  if (rc.region == Region::NowPlaying || y != rc.bounds.y) return false;
+  const std::size_t first = static_cast<std::size_t>(rc.bounds.x + 2);
+  const std::size_t dash = line.find(U'─', first);
+  return x >= rc.bounds.x + 2 && dash != std::u32string::npos && static_cast<std::size_t>(x) < dash;
+}
+
+}  // namespace
+
+bool CaseResult::ok() const {
+  if (!problems.empty()) return false;
+  return std::all_of(regions.begin(), regions.end(),
+                     [](const RegionResult& r) { return r.outcome != RegionResult::Outcome::Fail; });
+}
+
+std::string formatMismatch(const std::string& variant, int cols, int rows, Region region, int x, int y,
+                           std::u32string_view want_line, std::u32string_view got_line) {
+  std::string s = "golden mismatch: " + variant + " " + sizeName(cols, rows) + " region=" + regionName(region) +
+                  " row=" + std::to_string(y) + " col=" + std::to_string(x) + "\n";
+  s += "  want: " + encodeLine(want_line) + "\n";
+  s += "   got: " + encodeLine(got_line) + "\n";
+  s += std::string(8 + static_cast<std::size_t>(std::max(0, x)), ' ') + "^\n";
+  return s;
+}
+
+CaseResult compareCase(const Screen& want, const Screen& got, const CaseSpec& spec) {
+  CaseResult res;
+  res.variant = spec.variant;
+  res.cols = spec.cols;
+  res.rows = spec.rows;
+
+  const auto shape = [&](const Screen& s, const char* what) {
+    bool ok = static_cast<int>(s.size()) == spec.rows;
+    for (const auto& l : s) ok = ok && static_cast<int>(l.size()) == spec.cols;
+    if (!ok) res.problems.push_back(std::string(what) + " screen is not " + sizeName(spec.cols, spec.rows));
+    return ok;
+  };
+  const bool shapes_ok = shape(want, "snapshot") & shape(got, "render");
+  if (!shapes_ok) return res;
+
+  const std::vector<Mask>& table = spec.mask_table ? *spec.mask_table : masks();
+  const auto status_of = spec.status_fn ? spec.status_fn : &regionStatus;
+
+  for (const RegionCells& rc : regionCells(spec.layout, spec.nch)) {
+    RegionResult rr;
+    rr.region = rc.region;
+    rr.status = status_of(rc.region);
+    if (!rc.present) {
+      rr.outcome = RegionResult::Outcome::Absent;
+      res.regions.push_back(rr);
+      continue;
+    }
+    std::vector<ui::Rect> masked;
+    for (const Mask& m : table)
+      if (maskApplies(m, rc.region, spec.variant, spec.cols, spec.rows)) masked.push_back(resolveMask(m, rc.bounds));
+    const auto is_masked = [&](int x, int y) {
+      return std::any_of(masked.begin(), masked.end(), [&](const ui::Rect& r) { return r.contains(x, y); });
+    };
+
+    for (int y = rc.bounds.y; y < rc.bounds.bottom(); ++y) {
+      for (int x = rc.bounds.x; x < rc.bounds.right(); ++x) {
+        if (!rc.contains(x, y)) continue;
+        if (rr.status == Status::Stub && !isFrameCell(rc, want, x, y)) {
+          ++rr.interior_skipped;
+          continue;
+        }
+        if (is_masked(x, y)) {
+          ++rr.masked;
+          continue;
+        }
+        ++rr.compared;
+        const std::u32string& wl = want[static_cast<std::size_t>(y)];
+        const std::u32string& gl = got[static_cast<std::size_t>(y)];
+        if (wl[static_cast<std::size_t>(x)] == gl[static_cast<std::size_t>(x)]) continue;
+        ++rr.mismatches;
+        if (static_cast<int>(rr.details.size()) < kMaxDetailsPerRegion)
+          rr.details.push_back(formatMismatch(spec.variant, spec.cols, spec.rows, rc.region, x, y, wl, gl));
+      }
+    }
+    if (rr.mismatches > 0) rr.outcome = RegionResult::Outcome::Fail;
+
+    // L1: the transport row is masked above; check its structure instead.
+    if (rc.region == Region::Chrome && spec.transport && spec.rows >= 3) {
+      const std::u32string& row = got[static_cast<std::size_t>(spec.rows - 2)];
+      for (const std::string& p : checkTransportRow(row, *spec.transport))
+        res.problems.push_back("L1 transport row " + std::to_string(spec.rows - 2) + ": " + p);
+    }
+    res.regions.push_back(rr);
+  }
+  return res;
+}
+
+std::string formatReport(const CaseResult& r) {
+  std::string s;
+  char line[160];
+  for (const RegionResult& rr : r.regions) {
+    const char* outcome = rr.outcome == RegionResult::Outcome::Pass     ? "pass"
+                          : rr.outcome == RegionResult::Outcome::Fail ? "FAIL"
+                                                                      : "skipped";
+    if (rr.outcome == RegionResult::Outcome::Absent) {
+      std::snprintf(line, sizeof line, "  %-12s %-5s %-8s not in this tier\n", regionName(rr.region),
+                    statusName(rr.status), outcome);
+    } else if (rr.interior_skipped > 0) {
+      std::snprintf(line, sizeof line, "  %-12s %-5s %-8s frame only: %d cells compared, interior skipped (%d cells)\n",
+                    regionName(rr.region), statusName(rr.status), outcome, rr.compared, rr.interior_skipped);
+    } else {
+      std::snprintf(line, sizeof line, "  %-12s %-5s %-8s %d cells compared, %d masked\n", regionName(rr.region),
+                    statusName(rr.status), outcome, rr.compared, rr.masked);
+    }
+    s += line;
+  }
+  return s;
+}
+
+}  // namespace modconductor::golden
