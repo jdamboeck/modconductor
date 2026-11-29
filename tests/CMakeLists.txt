@@ -154,3 +154,7 @@ endforeach()
 # --- Stage C 2.2: now-playing card --------------------------------------------
 target_compile_definitions(now_playing_tests PRIVATE
     MODCONDUCTOR_SNAPSHOT_DIR="${PROJECT_SOURCE_DIR}/docs/design/snapshots")
+
+# --- Stage C 5.3: event log panel -------------------------------------------
+target_compile_definitions(log_panel_tests PRIVATE
+    MODCONDUCTOR_SNAPSHOT_DIR="${PROJECT_SOURCE_DIR}/docs/design/snapshots")
