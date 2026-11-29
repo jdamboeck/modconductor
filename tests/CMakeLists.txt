@@ -76,3 +76,8 @@ modconductor_add_test(effect_text_tests SOURCES effect_text_tests.cpp LIBS modco
 modconductor_add_test(xmp_art_tests     SOURCES xmp_art_tests.cpp     LIBS modconductor_core)
 modconductor_add_test(analysis_tests     SOURCES analysis_tests.cpp     LIBS modconductor_core NEEDS_SONG)
 modconductor_add_test(xmp_art_song_tests SOURCES xmp_art_song_tests.cpp LIBS modconductor_core NEEDS_SONG)
+
+# --- UI layout (1.2) --------------------------------------------------------
+modconductor_add_test(layout_tests SOURCES layout_tests.cpp LIBS modconductor_ui)
+target_compile_definitions(layout_tests PRIVATE
+    MODCONDUCTOR_SNAPSHOT_DIR="${PROJECT_SOURCE_DIR}/docs/design/snapshots")
