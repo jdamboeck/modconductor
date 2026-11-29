@@ -474,10 +474,10 @@ void fallbackAndHitTests() {
     m.shown = a;
     CellGrid g(120, 40);
     drawFrame(g, m);
-    CHECK(g.toString().find("bee") == std::string::npos);
+    CHECK(row(g, 0).find(decode("bee")) == std::u32string::npos);  // header only; the playlist lists B
     m.shown = b;
     drawFrame(g, m);
-    CHECK(g.toString().find("bee") != std::string::npos);
+    CHECK(row(g, 0).find(decode("bee")) != std::u32string::npos);
   }
   for (int w : {1, 5, 9, 10, 12, 16}) {
     FrameModel m;
