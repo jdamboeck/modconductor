@@ -87,16 +87,40 @@ bool translateMouse(const ftxui::Event& ev, MouseEvent& out) {
 
 // --- dispatch ------------------------------------------------------------------
 
-void enforceFocus(UiState& ui, const Layout& L) {
-  if (!L.box(BoxId::Map)) ui.focus = Focus::Playlist;
+void setFocus(UiState& ui, Focus f) {
+  if (ui.focus != f && (ui.focus == Focus::SongMap || f == Focus::SongMap)) ui.map_cursor = -1;
+  ui.focus = f;
 }
+
+void resetCursorOnNewSong(UiState& ui, std::uint64_t generation, std::uint64_t& seen) {
+  if (generation == seen) return;
+  seen = generation;
+  ui.map_cursor = -1;
+}
+
+void enforceFocus(UiState& ui, const Layout& L) {
+  if (!L.box(BoxId::Map)) setFocus(ui, Focus::Playlist);
+}
+
+namespace {
+// Panels set ui.focus directly (a wheel over the map focuses it and seeds the
+// cursor). Whatever an event does, losing the map's focus drops the cursor.
+struct FocusGuard {
+  UiState& ui;
+  Focus before;
+  explicit FocusGuard(UiState& u) : ui(u), before(u.focus) {}
+  ~FocusGuard() {
+    if (before == Focus::SongMap && ui.focus != Focus::SongMap) ui.map_cursor = -1;
+  }
+};
+}  // namespace
 
 void InputDispatcher::cycleFocus(InputContext& c) {
   if (!c.L.layout.box(BoxId::Map)) {
-    c.ui.focus = Focus::Playlist;
+    setFocus(c.ui, Focus::Playlist);
     return;
   }
-  c.ui.focus = c.ui.focus == Focus::Playlist ? Focus::SongMap : Focus::Playlist;
+  setFocus(c.ui, c.ui.focus == Focus::Playlist ? Focus::SongMap : Focus::Playlist);
 }
 
 void InputDispatcher::clearSearch(InputContext& c) {
@@ -158,6 +182,7 @@ bool InputDispatcher::searchKey(const KeyEvent& e, InputContext& c) {
 }
 
 bool InputDispatcher::key(const KeyEvent& e, InputContext& c) {
+  FocusGuard guard(c.ui);
   if (globalKey(e, c)) return true;
   if (c.ui.search_editing) return searchKey(e, c);
 
@@ -180,7 +205,7 @@ bool InputDispatcher::key(const KeyEvent& e, InputContext& c) {
         case U'q': c.cmd.quit(); return true;
         case U'r': c.cmd.toggleLoop(); return true;
         case U'/':
-          c.ui.focus = Focus::Playlist;
+          setFocus(c.ui, Focus::Playlist);
           c.ui.search_editing = true;
           c.ui.search.set(c.ui.search_query);
           return true;
@@ -243,7 +268,7 @@ void InputDispatcher::perform(const Action& a, PanelId owner, const Rect& r, con
       if (a.b > 0) seekTo(songTotal(c.m) * std::clamp(a.a, 0, a.b) / a.b, c);
       break;
     case Action::Kind::Focus:
-      c.ui.focus = static_cast<Focus>(a.a);
+      setFocus(c.ui, static_cast<Focus>(a.a));
       enforceFocus(c.ui, c.L.layout);
       break;
     case Action::Kind::Panel:
@@ -259,6 +284,7 @@ void InputDispatcher::perform(const Action& a, PanelId owner, const Rect& r, con
 }
 
 bool InputDispatcher::mouse(MouseEvent e, TimePoint now, InputContext& c) {
+  FocusGuard guard(c.ui);
   using MK = MouseEvent::Kind;
 
   // A capture routes Drag / Release to its owner, wherever the pointer is.
@@ -311,7 +337,7 @@ bool InputDispatcher::mouse(MouseEvent e, TimePoint now, InputContext& c) {
       if (h->owner == PanelId::Playlist || h->owner == PanelId::SongMap) {
         const Focus f = h->owner == PanelId::Playlist ? Focus::Playlist : Focus::SongMap;
         changed = c.ui.focus != f;
-        c.ui.focus = f;
+        setFocus(c.ui, f);
       }
       const Action a = c.panels.get(h->owner).hitTest(h->r, e, c.m);
       perform(a, h->owner, h->r, e, c);

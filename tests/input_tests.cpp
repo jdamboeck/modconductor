@@ -252,6 +252,54 @@ void focusTests() {
   }
 }
 
+void mapCursorTests() {
+  // Focus change resets the order cursor at once, whatever moves the focus.
+  {
+    Fixture f(96, 32);
+    f.m.ui.focus = Focus::SongMap;
+    f.m.ui.map_cursor = 9;
+    f.key(KeyEvent::of(K::Tab));
+    CHECK(f.m.ui.focus == Focus::Playlist);
+    CHECK_EQ(f.m.ui.map_cursor, -1);
+    f.m.ui.map_cursor = 4;  // stale value while unfocused: gaining focus drops it too
+    f.key(KeyEvent::of(K::Tab));
+    CHECK(f.m.ui.focus == Focus::SongMap);
+    CHECK_EQ(f.m.ui.map_cursor, -1);
+
+    f.m.ui.map_cursor = 5;
+    const Rect pl = f.m.layout.playlist;
+    f.mouse(MK::Press, pl.x + 3, pl.y + 3, f.t0);  // click focus
+    CHECK(f.m.ui.focus == Focus::Playlist);
+    CHECK_EQ(f.m.ui.map_cursor, -1);
+
+    f.m.ui.focus = Focus::SongMap;
+    f.m.ui.map_cursor = 5;
+    f.ch(U'/');  // search moves focus to the playlist
+    CHECK_EQ(f.m.ui.map_cursor, -1);
+  }
+  {
+    Fixture f(44, 18);  // T6: the map disappears under the focus
+    f.m.ui.focus = Focus::SongMap;
+    f.m.ui.map_cursor = 3;
+    enforceFocus(f.m.ui, f.m.layout);
+    CHECK_EQ(f.m.ui.map_cursor, -1);
+  }
+  // A new song generation resets the cursor once.
+  {
+    UiState ui;
+    std::uint64_t seen = 0;
+    ui.map_cursor = 7;
+    resetCursorOnNewSong(ui, 0, seen);
+    CHECK_EQ(ui.map_cursor, 7);
+    resetCursorOnNewSong(ui, 3, seen);
+    CHECK_EQ(ui.map_cursor, -1);
+    CHECK_EQ(seen, std::uint64_t{3});
+    ui.map_cursor = 2;
+    resetCursorOnNewSong(ui, 3, seen);
+    CHECK_EQ(ui.map_cursor, 2);
+  }
+}
+
 void searchTests() {
   Fixture f(96, 32);
   f.m.ui.focus = Focus::SongMap;
@@ -454,6 +502,7 @@ int main() {
   decodeTests();
   globalKeyTests();
   focusTests();
+  mapCursorTests();
   searchTests();
   doubleClickTests();
   dragTests();

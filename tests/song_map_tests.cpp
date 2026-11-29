@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "support/check.hpp"
+#include "ui/input.hpp"
 #include "ui/panels/song_map.hpp"
 
 using namespace modconductor;
@@ -446,7 +447,6 @@ void drawTests() {
   CHECK(g.get(r.x + 8, r.y + 1).fg == pal::dim);
 
   // Focus: acc border; selected row inverted; cursor header in acc.
-  // (a fresh panel: a cursor left over from an unfocused frame is dropped on the first key)
   SongMapPanel pf;
   m.ui.focus = Focus::SongMap;
   m.ui.map_sel_row = 1;
@@ -464,6 +464,17 @@ void drawTests() {
   CHECK(g.get(r.x + 2, r.y + 4).bg == insColor(2) && g.get(r.x + 2, r.y + 4).fg == pal::bg);
   CHECK(g.get(r.x + 6, r.y + 4).bg == insColor(2));  // padded to 5 cells
   CHECK(g.get(r.x + 2, r.y + 2).bg == pal::bg);
+
+  // Losing focus drops the cursor at once: the very next draw shows no stale cursor.
+  {
+    FrameModel mu = m;
+    setFocus(mu.ui, Focus::Playlist);
+    CHECK_EQ(mu.ui.map_cursor, -1);
+    CellGrid gu(g.width(), g.height());
+    pf.draw(gu, r, mu);
+    CHECK(gu.get(r.x + 8 + 9 * 8, r.y + 1).fg == pal::dim);
+    CHECK(gu.get(r.x, r.y).fg == pal::line);
+  }
 
   // Muted and soloed markers at X+7.
   m.snap.mute.fill(false);

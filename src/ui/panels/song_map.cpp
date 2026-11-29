@@ -205,24 +205,9 @@ const SongMapPanel::Cache& SongMapPanel::cacheFor(const FrameModel& m, MapMode m
 }
 
 int SongMapPanel::cursorFor(const FrameModel& m, int cur, int nOrders) const {
-  if (m.snap.song_generation != gen_seen_) {
-    gen_seen_ = m.snap.song_generation;
-    cursor_stale_ = true;
-  }
-  if (m.ui.focus != Focus::SongMap) cursor_stale_ = true;
-  if (cursor_stale_ || m.ui.map_cursor < 0) return cur;
+  // The input layer resets map_cursor on focus change and song load.
+  if (m.ui.map_cursor < 0) return cur;
   return clamp(m.ui.map_cursor, 0, std::max(0, nOrders - 1));
-}
-
-void SongMapPanel::claimCursor(const FrameModel& m, UiState& ui) const {
-  if (m.snap.song_generation != gen_seen_) {
-    gen_seen_ = m.snap.song_generation;
-    cursor_stale_ = true;
-  }
-  if (cursor_stale_) {
-    ui.map_cursor = -1;
-    cursor_stale_ = false;
-  }
 }
 
 // --- draw ----------------------------------------------------------------------
@@ -427,7 +412,6 @@ bool SongMapPanel::onKey(const KeyEvent& e, const Rect& r, const FrameModel& m, 
   const SongInfo& s = *m.song;
   const int no = numOrders(s);
   const CurPos cp = curPos(m, s);
-  claimCursor(m, ui);
   const int cursor = ui.map_cursor < 0 ? cp.order : clamp(ui.map_cursor, 0, no - 1);
   const MapGeometry geo =
       mapGeometry(r.w, r.h, s.nch, static_cast<int>(s.groups.size()), no, cp.order, cursor, ui.map_expand);
@@ -502,8 +486,7 @@ void SongMapPanel::apply(const Action& a, const Rect& r, const FrameModel& m, Ui
       const int no = numOrders(*m.song);
       const CurPos cp = curPos(m, *m.song);
       ui.focus = Focus::SongMap;
-      claimCursor(m, ui);
-      const int cursor = ui.map_cursor < 0 ? cp.order : clamp(ui.map_cursor, 0, no - 1);
+          const int cursor = ui.map_cursor < 0 ? cp.order : clamp(ui.map_cursor, 0, no - 1);
       ui.map_cursor = clamp(cursor + a.a, 0, no - 1);
       break;
     }

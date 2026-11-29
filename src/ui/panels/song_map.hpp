@@ -83,16 +83,12 @@ class SongMapPanel final : public Panel {
   };
 
   const Cache& cacheFor(const FrameModel& m, MapMode mode) const;
-  // The order cursor the frame shows: the current order unless the map has
-  // focus and the user moved it. `claim` also drops a stale cursor from UiState.
+  // The order cursor the frame shows: the current order unless the user moved it.
   int cursorFor(const FrameModel& m, int cur, int nOrders) const;
-  void claimCursor(const FrameModel& m, UiState& ui) const;
   void toggleExpand(const Rect& r, const FrameModel& m, UiState& ui) const;
   void setMuteRow(const FrameModel& m, const Cache& c, int row, Commands& cmd) const;
 
   mutable Cache cache_;
-  mutable std::uint64_t gen_seen_ = 0;
-  mutable bool cursor_stale_ = false;
 };
 
 }  // namespace modconductor::ui

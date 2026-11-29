@@ -81,6 +81,7 @@ class App final : public Commands {
     poll();
     model_.now = PlayerClock::now();
     model_.snap = player_.snapshot(model_.now);  // exactly one per frame
+    resetCursorOnNewSong(model_.ui, model_.snap.song_generation, cursor_gen_);
     model_.song = player_.song();
     model_.art = player_.art();
     // While a load is in flight the snapshot still describes the old song, but
@@ -217,6 +218,7 @@ class App final : public Commands {
 
   FrameModel model_;
   LiveTracker tracker_;
+  std::uint64_t cursor_gen_ = 0;
   FrameLayout layout_;
   CellGrid grid_;
   Panels panels_;

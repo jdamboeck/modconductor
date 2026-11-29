@@ -31,6 +31,14 @@ bool translateMouse(const ftxui::Event& e, MouseEvent& out);
 // Focus is forced to the playlist when the layout has no song map box.
 void enforceFocus(UiState& ui, const Layout& L);
 
+// Sets the focus; the song map's order cursor goes back to "follow playback"
+// whenever the map gains or loses focus.
+void setFocus(UiState& ui, Focus f);
+
+// Call once per frame with the snapshot's song generation: a new song resets
+// the song map's order cursor. `seen` is the caller's last generation.
+void resetCursorOnNewSong(UiState& ui, std::uint64_t generation, std::uint64_t& seen);
+
 struct InputContext {
   const FrameModel& m;   // the model of the frame on screen
   const FrameLayout& L;  // its layout and hit list
