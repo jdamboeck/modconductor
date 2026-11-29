@@ -34,16 +34,12 @@ std::string fold(std::string_view s) {
     const unsigned char c = static_cast<unsigned char>(s[i]);
     if (c >= 'A' && c <= 'Z') {
       out.push_back(static_cast<char>(c + 32));
-    } else if (c == 0xC3 && i + 1 < s.size()) {
+    } else if (c == 0xC3 && i + 1 < s.size() &&
+               (static_cast<unsigned char>(s[i + 1]) & 0xC0) == 0x80) {
       const unsigned char d = static_cast<unsigned char>(s[i + 1]);
       // U+00C0..U+00DE are C3 80..C3 9E; U+00D7 (multiplication sign) is C3 97.
-      if (d >= 0x80 && d <= 0x9E && d != 0x97) {
-        out.push_back(static_cast<char>(0xC3));
-        out.push_back(static_cast<char>(d + 0x20));
-      } else {
-        out.push_back(static_cast<char>(c));
-        out.push_back(static_cast<char>(d));
-      }
+      out.push_back(static_cast<char>(0xC3));
+      out.push_back(static_cast<char>((d >= 0x80 && d <= 0x9E && d != 0x97) ? d + 0x20 : d));
       ++i;
     } else {
       out.push_back(static_cast<char>(c));

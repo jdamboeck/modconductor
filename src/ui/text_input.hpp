@@ -16,20 +16,19 @@ class CellGrid;
 
 class TextInput {
  public:
-  static constexpr int kMaxCodePoints = 256;
-
   // Returns true when the key was consumed: printable characters, Left/Right,
   // Home/End, Backspace, Delete, Ctrl+U. Everything else returns false.
   bool handle(const KeyEvent& e);
   const std::string& text() const { return text_; }
-  int cursor() const { return cursor_; }  // in code points
-  void set(std::string utf8);             // cursor goes to the end
+  int cursor() const;  // in code points
+  void set(std::string utf8);  // cursor goes to the end
   void clear();
   // Draws the text from x, at most w cells, with the cursor cell inverted. The
   // view starts at code point max(0, cursor - (w-1)) so the cursor stays visible.
   void draw(CellGrid& g, int x, int y, int w, Rgb fg, Rgb cursorFg, Rgb cursorBg) const;
 
  private:
+  static constexpr int kMaxCodePoints = 256;
   std::size_t byteOffset(int codePoints) const;
 
   std::string text_;

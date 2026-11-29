@@ -93,6 +93,7 @@ int main() {
   CHECK_EQ(fold("\xC3\x9E"), std::string("\xC3\xBE"));  // Thorn
   CHECK_EQ(fold("\xE2\x82\xAC"), std::string("\xE2\x82\xAC"));
   CHECK_EQ(fold("\xC3"), std::string("\xC3"));  // truncated sequence is kept
+  CHECK_EQ(fold("\xC3" "A"), std::string("\xC3" "a"));  // stray lead byte does not hide ASCII
 
   const std::vector<Track> tracks = seedTracks();
   CHECK_EQ(count(tracks, ""), std::size_t(18));

@@ -114,6 +114,8 @@ bool TextInput::handle(const KeyEvent& e) {
   }
 }
 
+int TextInput::cursor() const { return cursor_; }
+
 void TextInput::set(std::string utf8) {
   text_.clear();
   length_ = 0;
