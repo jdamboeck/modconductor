@@ -274,6 +274,19 @@ int main() {
     CHECK_EQ(lt.log().entries()[0].desc.str(), "pan L 100%");
   }
 
+  {  // any non-zero note (note-off, instrument-less note) re-logs a repeated effect
+    auto song = make_song();
+    put(*song, 0, 0, {0, 0, "A06"});    // new code: logged
+    put(*song, 1, 0, {0, 0, "A06"});    // same code, no note: not logged
+    put(*song, 2, 0, {255, 0, "A06"});  // same code with note-off: logged
+    put(*song, 3, 0, {50, 0, "A06"});   // same code with a note, no instrument yet: logged
+    LiveTracker lt;
+    Snapshot s = snap(clk, 0.0);
+    s.rows = {ev(0, 0.0), ev(1, 0.12), ev(2, 0.24), ev(3, 0.36)};
+    lt.update(s, song, clk.at(0.0));
+    CHECK_EQ(lt.log().size(), std::size_t(3));
+  }
+
   {  // song change and seek reset the state
     auto song = make_song();
     put(*song, 0, 0, {49, 3, "A06"});

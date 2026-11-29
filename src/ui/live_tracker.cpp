@@ -75,12 +75,10 @@ void LiveTracker::process_row(const SongInfo& song, const RowEvent& ev) {
     ChannelLive& l = ch_[static_cast<std::size_t>(c)];
 
     if (cell.ins) l.ins = cell.ins;
-    bool note_on = false;
     if (cell.note >= 1 && cell.note <= 120 && l.ins) {
       l.note = cell.note;
       l.on = true;
       ++l.triggers;
-      note_on = true;
       if (l.ins <= kLiveMaxInstruments) flash_[static_cast<std::size_t>(l.ins)] = 1.0f;
     } else if (cell.note == kNoteOff || cell.note == kNoteCut || cell.note == kNoteFade) {
       l.on = false;
@@ -95,7 +93,7 @@ void LiveTracker::process_row(const SongInfo& song, const RowEvent& ev) {
     auto& buf = desc_buf_[nfx];
     const std::size_t n = std::min(text.size(), buf.size());
     std::memcpy(buf.data(), text.data(), n);
-    fx_[nfx] = ChannelEffect{c, note_on, std::string_view(cell.code, 3), std::string_view(buf.data(), n), l.ins};
+    fx_[nfx] = ChannelEffect{c, cell.note != 0, std::string_view(cell.code, 3), std::string_view(buf.data(), n), l.ins};
     ++nfx;
   }
   log_.onRow(ev.row_start_pos_s, std::span<const ChannelEffect>(fx_.data(), nfx));
