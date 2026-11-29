@@ -49,7 +49,8 @@ struct S3mFx {
 
 // A minimal S3M: one channel, no samples, `norders` copies of patterns (pattern 0 carries
 // the effects, pattern 1 is empty).
-std::vector<unsigned char> make_s3m(const std::vector<S3mFx>& fx, int norders) {
+std::vector<unsigned char> make_s3m(const std::vector<S3mFx>& fx, int norders,
+                                    const std::vector<unsigned char>& order_list = {}) {
   std::vector<unsigned char> v(0x60, 0);
   std::memcpy(v.data(), "s3m test", 8);
   v[28] = 0x1A;
@@ -66,7 +67,9 @@ std::vector<unsigned char> make_s3m(const std::vector<S3mFx>& fx, int norders) {
   v[50] = 125;  // initial tempo
   v[51] = 0xB0;
   for (int i = 0; i < 32; ++i) v[64 + static_cast<std::size_t>(i)] = i == 0 ? 0 : 255;
-  for (int o = 0; o < norders; ++o) v.push_back(static_cast<unsigned char>(o == 0 ? 0 : 1));
+  for (int o = 0; o < norders; ++o)
+    v.push_back(order_list.empty() ? static_cast<unsigned char>(o == 0 ? 0 : 1)
+                                   : order_list[static_cast<std::size_t>(o)]);
   const std::size_t ptrs = v.size();
   v.resize(ptrs + 4, 0);
   while (v.size() % 16) v.push_back(0);
@@ -289,6 +292,22 @@ int main() {
     CHECK_EQ(int(si->timeline.size()), 9 + (64 - 10));  // C10 breaks to row 10 of order 1
     CHECK_EQ(si->timeline[9].order, 1);
     CHECK_EQ(si->timeline[9].row, 10);
+  }
+
+  // Skip (+++, 254) and stop (---, 255) order entries: the skip is passed over, the stop
+  // ends the timeline, and orders after it stay unvisited.
+  {
+    const auto bytes = make_s3m({}, 5, {0, 254, 1, 255, 0});
+    openmpt::module mod(reinterpret_cast<const std::byte*>(bytes.data()), bytes.size());
+    REQUIRE(mod.is_order_skip_entry(1));
+    REQUIRE(mod.is_order_stop_entry(3));
+    const auto si = build_song_info(mod, nullptr);
+    CHECK_EQ(int(si->timeline.size()), 128);
+    CHECK_EQ(si->order_first_row[0], 0);
+    CHECK_EQ(si->order_first_row[1], -1);
+    CHECK_EQ(si->order_first_row[2], 64);
+    CHECK_EQ(si->order_first_row[3], -1);
+    CHECK_EQ(si->order_first_row[4], -1);
   }
 
   return check::report();
