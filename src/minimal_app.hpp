@@ -14,10 +14,11 @@
 //
 // Threading: every Player and Session call happens on the main (UI) thread.
 // LoadedSong::open runs on one worker (std::async); the frame tick polls its
-// future and calls Player::swap on the main thread. A timer thread posts
-// ftxui::Event::Custom about 15 times a second; each tick takes one
-// Player::snapshot(), and the renderer draws only from that snapshot and
-// Player::song() (SongInfo), never from libopenmpt.
+// future and calls Player::swap on the main thread. The main thread drives
+// the frame tick itself: its loop posts ftxui::Event::Custom about 15 times a
+// second and calls Loop::RunOnce (no other thread posts to the screen). Each
+// tick takes one Player::snapshot(), and the renderer draws only from that
+// snapshot and Player::song() (SongInfo), never from libopenmpt.
 
 #include <string>
 
