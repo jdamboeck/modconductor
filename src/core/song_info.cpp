@@ -6,6 +6,7 @@
 #include <libopenmpt/libopenmpt.hpp>
 #include <map>
 #include <set>
+#include <stdexcept>
 
 #include "core/xmp_art.hpp"
 
@@ -107,6 +108,11 @@ int dominant(const std::map<int, int>& m) {
 }  // namespace
 
 std::shared_ptr<const SongInfo> build_song_info(openmpt::module& mod, const InstrumentArt* art) {
+  return build_song_info(mod, art, SongInfoOptions{});
+}
+
+std::shared_ptr<const SongInfo> build_song_info(openmpt::module& mod, const InstrumentArt* art,
+                                                const SongInfoOptions& options) {
   auto info = std::make_shared<SongInfo>();
   SongInfo& s = *info;
   using openmpt::module;
@@ -122,6 +128,17 @@ std::shared_ptr<const SongInfo> build_song_info(openmpt::module& mod, const Inst
   s.npat = mod.get_num_patterns();
   s.norders = mod.get_num_orders();
   s.duration_s = mod.get_duration_seconds();
+  // Source channel of each output channel (identity unless a test picks channels).
+  std::vector<int> src_chan;
+  if (options.channel_pick.empty()) {
+    src_chan.resize(static_cast<std::size_t>(s.nch));
+    for (int c = 0; c < s.nch; ++c) src_chan[static_cast<std::size_t>(c)] = c;
+  } else {
+    src_chan = options.channel_pick;
+    for (int c : src_chan)
+      if (c < 0 || c >= s.nch) throw std::out_of_range("channel_pick: channel out of range");
+    s.nch = static_cast<int>(src_chan.size());
+  }
   const int nch = s.nch, norders = s.norders;
 
   // Instrument names (sample names for sample-only formats), with the libxmp fallback.
@@ -135,7 +152,7 @@ std::shared_ptr<const SongInfo> build_song_info(openmpt::module& mod, const Inst
     }
   }
 
-  // Pattern copy. One channel loop; a channel remap can be added here.
+  // Pattern copy. One channel loop; src_chan maps output channels to module channels.
   bool digit_effect = false;
   s.patterns.resize(static_cast<std::size_t>(s.npat));
   for (int p = 0; p < s.npat; ++p) {
@@ -144,17 +161,18 @@ std::shared_ptr<const SongInfo> build_song_info(openmpt::module& mod, const Inst
     pat.cells.resize(static_cast<std::size_t>(pat.rows) * static_cast<std::size_t>(nch));
     for (int r = 0; r < pat.rows; ++r) {
       for (int c = 0; c < nch; ++c) {
+        const int sc = src_chan[static_cast<std::size_t>(c)];
         Cell& cell = pat.cells[static_cast<std::size_t>(r) * static_cast<std::size_t>(nch) +
                                static_cast<std::size_t>(c)];
-        cell.note = mod.get_pattern_row_channel_command(p, r, c, module::command_note);
-        cell.ins = mod.get_pattern_row_channel_command(p, r, c, module::command_instrument);
-        cell.volcmd = mod.get_pattern_row_channel_command(p, r, c, module::command_volumeffect);
-        cell.vol = mod.get_pattern_row_channel_command(p, r, c, module::command_volume);
-        cell.fx = mod.get_pattern_row_channel_command(p, r, c, module::command_effect);
-        cell.param = mod.get_pattern_row_channel_command(p, r, c, module::command_parameter);
+        cell.note = mod.get_pattern_row_channel_command(p, r, sc, module::command_note);
+        cell.ins = mod.get_pattern_row_channel_command(p, r, sc, module::command_instrument);
+        cell.volcmd = mod.get_pattern_row_channel_command(p, r, sc, module::command_volumeffect);
+        cell.vol = mod.get_pattern_row_channel_command(p, r, sc, module::command_volume);
+        cell.fx = mod.get_pattern_row_channel_command(p, r, sc, module::command_effect);
+        cell.param = mod.get_pattern_row_channel_command(p, r, sc, module::command_parameter);
         if (cell.fx != 0 || cell.param != 0) {
-          const std::string e = mod.format_pattern_row_channel_command(p, r, c, module::command_effect);
-          const std::string a = mod.format_pattern_row_channel_command(p, r, c, module::command_parameter);
+          const std::string e = mod.format_pattern_row_channel_command(p, r, sc, module::command_effect);
+          const std::string a = mod.format_pattern_row_channel_command(p, r, sc, module::command_parameter);
           cell.code[0] = e.empty() ? '.' : e[0];
           cell.code[1] = a.size() > 0 ? a[0] : '.';
           cell.code[2] = a.size() > 1 ? a[1] : '.';

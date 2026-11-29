@@ -122,3 +122,31 @@ modconductor_add_test(log_tests          SOURCES log_tests.cpp          LIBS mod
 modconductor_add_test(live_tracker_tests SOURCES live_tracker_tests.cpp LIBS modconductor_ui)
 modconductor_add_test(live_tracker_song_tests SOURCES live_tracker_song_tests.cpp LIBS modconductor_ui NEEDS_SONG)
 # --- end 1.4 ------------------------------------------------------------------
+
+# --- Stage B2 1.5: golden test harness ---------------------------------------
+# golden_selftest needs no song; golden_tests renders the frozen state at 7 sizes
+# for 4ch and 18ch (14 ctest cases from one executable, skipped without
+# MODCONDUCTOR_TEST_SONG). See tests/golden/README.md.
+add_library(modconductor_golden STATIC
+    golden/fixture.cpp
+    golden/compare.cpp
+    golden/masks.cpp)
+target_link_libraries(modconductor_golden PUBLIC modconductor_ui modconductor_test_support
+    PRIVATE modconductor_warnings)
+
+modconductor_add_test(golden_selftest SOURCES golden/selftest.cpp LIBS modconductor_golden)
+target_compile_definitions(golden_selftest PRIVATE
+    MODCONDUCTOR_SNAPSHOT_DIR="${PROJECT_SOURCE_DIR}/docs/design/snapshots")
+
+add_executable(golden_tests golden/golden_tests.cpp)
+target_link_libraries(golden_tests PRIVATE modconductor_golden modconductor_warnings)
+target_compile_definitions(golden_tests PRIVATE
+    MODCONDUCTOR_SNAPSHOT_DIR="${PROJECT_SOURCE_DIR}/docs/design/snapshots"
+    MODCONDUCTOR_GOLDEN_OUT_DIR="${PROJECT_BINARY_DIR}/golden_out")
+foreach(_variant 4ch 18ch)
+    foreach(_size 44x18 64x22 96x32 120x30 140x44 160x48 180x54)
+        add_test(NAME golden_${_variant}_${_size} COMMAND golden_tests ${_variant} ${_size})
+        set_tests_properties(golden_${_variant}_${_size} PROPERTIES SKIP_RETURN_CODE 77 LABELS song)
+    endforeach()
+endforeach()
+# --- end 1.5 ----------------------------------------------------------------
