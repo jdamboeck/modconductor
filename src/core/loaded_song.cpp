@@ -1,6 +1,10 @@
 #include "core/loaded_song.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <fstream>
+
+#include <libopenmpt/libopenmpt.hpp>
 #include <iterator>
 #include <span>
 #include <stdexcept>
@@ -23,6 +27,59 @@ class NullStream final : public std::ostream {
  private:
   NullBuf buf_;
 };
+
+// Before 0.8 libopenmpt has no get_restart_order/row. MODCONDUCTOR_RESTART_API
+// can be set to 0 to build and test that path on a newer libopenmpt.
+#ifndef MODCONDUCTOR_RESTART_API
+#define MODCONDUCTOR_RESTART_API OPENMPT_API_VERSION_AT_LEAST(0, 8, 0)
+#endif
+
+// Fills restart_order/row/time_s. Runs at load time, off the audio thread.
+void find_restart(LoadedSong& song, const std::vector<std::byte>& bytes) {
+  song.restart_order = song.restart_row = -1;
+  song.restart_time_s = 0.0;
+  try {
+#if MODCONDUCTOR_RESTART_API
+    (void)bytes;
+    openmpt::module_ext& m = *song.module;
+    const int sub = std::max(0, m.get_selected_subsong());
+    if (sub >= m.get_num_subsongs()) return;
+    const int order = m.get_restart_order(sub);
+    const int row = m.get_restart_row(sub);
+    if (order < 0 || order >= m.get_num_orders() || row < 0) return;
+    double t = 0.0;
+    if (order != 0 || row != 0) {
+      t = m.get_time_at_position(order, row);
+      if (!std::isfinite(t) || t < 0.0) t = 0.0;
+    }
+#else
+    // Render the end of the song once on a probe module with repeat count 0:
+    // during the tail libopenmpt already reports its restart position.
+    NullStream log;
+    openmpt::module probe(static_cast<const void*>(bytes.data()), bytes.size(), log);
+    const double dur = probe.get_duration_seconds();
+    probe.set_repeat_count(0);
+    probe.set_position_seconds(std::max(0.0, dur - 0.25));
+    constexpr int kRate = 8000, kBlock = 128;
+    float buf[kBlock];
+    for (int i = 0; i < 60 * kRate / kBlock; ++i) {  // at most 60 s of tail
+      if (probe.read(kRate, kBlock, buf) < static_cast<std::size_t>(kBlock)) break;
+    }
+    const int order = probe.get_current_order();
+    const int row = probe.get_current_row();
+    if (order < 0 || order >= probe.get_num_orders() || row < 0) return;
+    probe.set_position_order_row(order, row);  // computes the song time there
+    double t = probe.get_position_seconds();
+    if (!std::isfinite(t) || t < 0.0 || (order == 0 && row == 0)) t = 0.0;
+#endif
+    song.restart_order = order;
+    song.restart_row = row;
+    song.restart_time_s = t;
+  } catch (const std::exception&) {
+    song.restart_order = song.restart_row = -1;  // unknown: Player falls back
+    song.restart_time_s = 0.0;
+  }
+}
 
 }  // namespace
 
@@ -58,6 +115,7 @@ std::unique_ptr<LoadedSong> LoadedSong::from_bytes(std::vector<std::byte> bytes,
 
   song->num_channels = song->module->get_num_channels();
   song->duration_s = song->module->get_duration_seconds();
+  find_restart(*song, *shared_bytes);
 
   // Art first, then SongInfo (it may read the art), before the module ever
   // reaches the audio thread.

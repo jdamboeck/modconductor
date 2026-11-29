@@ -35,6 +35,14 @@ struct LoadedSong {
   // Read at load time so the UI never has to ask the module.
   int num_channels = 0;
   double duration_s = 0.0;
+  // Where a looping song resumes after its last row (the selected subsong's
+  // restart position) and the song time there, precomputed so the audio
+  // thread never asks libopenmpt at a wrap. From get_restart_order/row on
+  // libopenmpt 0.8+; before 0.8 from rendering the song's end once on a probe
+  // module. -1/-1 (and 0) when it cannot be found.
+  int restart_order = -1;
+  int restart_row = -1;
+  double restart_time_s = 0.0;
 
   // Throws std::runtime_error with a short message when the file cannot be
   // read or is not a supported module.

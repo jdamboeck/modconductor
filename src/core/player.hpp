@@ -25,19 +25,27 @@
 //   - Positions (Frame::pos_s, row_start_pos_s, seek_seconds) are song time,
 //     within [0, duration]. libopenmpt's own position keeps counting across
 //     loops, so it is rebased whenever the song wraps.
-//   - A backward (order,row) jump within 50 ms of the song duration is the
-//     song's end. With loop off, libopenmpt then renders a short tail while
-//     already reporting its restart position; no row is logged from then on.
+//   - The song's end (a wrap) is a backward (order,row) jump to the module's
+//     restart position (LoadedSong::restart_order/row) within 50 ms of the
+//     song duration. Any other backward jump (pattern loop, Bxx/Dxx back) is
+//     an in-song jump, however close to the end. With loop off, libopenmpt
+//     renders a short tail after the end while already reporting its restart
+//     position; no row is logged from then on.
+//   - If LoadedSong could not find the restart position, any backward jump
+//     within 50 ms of the duration is the end, and a wrap rebases to 0.
 //   - While paused or finished the audio thread writes silence and still
 //     publishes one Frame per buffer: the current position and zero VU. A
 //     seek while paused logs its discontinuity row at once.
 //   - Re-enabling loop after the end resumes at the module's restart position
 //     (as a natural loop does), not at order 0.
-//   - Known exception to the no-allocation rule: with loop on, libopenmpt
+//   - Known exception to the no-allocation rule, accepted by the maintainer
+//     (listed in docs/design/DEVIATIONS.md via #23): with loop on, libopenmpt
 //     allocates inside read_interleaved_stereo each time the song wraps (it
 //     reinitialises its row visitor, about one allocation per order). Player
-//     code itself adds none at the wrap; player_tests checks that the count
-//     equals bare libopenmpt's. Every other buffer is allocation-free.
+//     code itself adds none at the wrap (the restart position's song time is
+//     precomputed in LoadedSong); player_tests checks that the count equals
+//     bare libopenmpt's, for restart positions 0:0 and 1:0. Every other
+//     buffer is allocation-free.
 
 #include <array>
 #include <atomic>
@@ -60,6 +68,8 @@ inline constexpr int kMaxChannels = 128;
 inline constexpr std::size_t kFrameRingCapacity = 64;
 inline constexpr std::size_t kRowRingCapacity = 256;
 inline constexpr std::size_t kCommandQueueCapacity = 256;
+// Default trim added to every heard_at (seconds; PlayerOptions::heard_at_trim_s). Tune by ear.
+inline constexpr double kHeardAtTrimS = 0.0;
 
 using PlayerClock = std::chrono::steady_clock;
 using TimePoint = PlayerClock::time_point;
@@ -109,14 +119,11 @@ struct PlayerOptions {
   // Clock read by the audio thread after each write; defaults to steady_clock.
   std::function<TimePoint()> clock;
   // Added to every heard_at; tune by ear.
-  double heard_at_trim_s = 0.0;
+  double heard_at_trim_s = kHeardAtTrimS;
 };
 
 class Player {
  public:
-  // Constant trim added to heard_at by default (seconds). Tune by ear.
-  static constexpr double kHeardAtTrimS = 0.0;
-
   explicit Player(std::unique_ptr<AudioOutput> output, PlayerOptions options = {});
   ~Player();
   Player(const Player&) = delete;
@@ -173,6 +180,7 @@ class Player {
   void drain_commands();       // audio thread, graph lock held
   int render(float* out, int frames, Frame& frame, PendingRow* rows, int& nrows);  // returns end offset or -1
   void note_row(int offset, double row_start_raw, PendingRow* rows, int& nrows, int cap);
+  bool is_wrap(int order, int row, double row_start_raw) const;  // the jump to (order,row) is the song end
   double song_pos(openmpt::module_ext& m) const;  // song time, rebased after each wrap
   void seeked(openmpt::module_ext& m);             // state after any set_position_*
   void idle(Frame& frame, PendingRow* rows, int& nrows);  // paused or finished: silent Frame
@@ -213,7 +221,7 @@ class Player {
   double row_start_pos_ = 0;
   int last_pattern_ = 0;
   bool in_tail_ = false;  // loop off and the song is past its last row
-  int restart_order_ = -1, restart_row_ = -1;  // where libopenmpt rewound at the end, if seen
+  int restart_order_ = -1, restart_row_ = -1;  // where libopenmpt rewound at the end, if seen (pre-0.8 fallback)
   double pos_offset_ = 0;      // libopenmpt position minus song time (grows per loop)
   bool end_at_start_ = false;  // a seek reached the end: the end is heard at offset 0
   std::bitset<kMaxChannels> audio_mute_;

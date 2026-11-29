@@ -11,48 +11,16 @@ namespace {
 // Upper bound of RowEvents one buffer can produce (one per sub-block + the start row).
 constexpr int kMaxRowsPerBuffer = 64;
 
-// A backward (order,row) jump this close to the song duration (or past it) is
-// the song's end: libopenmpt jumped to its restart position. An in-song jump
-// (pattern loop, Bxx/Dxx back) always leaves at least the rows after its
-// target to play, so it happens earlier.
+// A jump to the restart position this close to the song duration (or past
+// it) is the song's end. The restart position itself tells it apart from an
+// in-song backward jump (pattern loop, Bxx/Dxx back), which can land just as
+// close to the end when rows are short.
+// When the restart position is unknown, any backward jump this close to the
+// end is taken for it.
 constexpr double kWrapToleranceS = 0.05;
 
 PlayerClock::duration seconds(double s) {
   return std::chrono::duration_cast<PlayerClock::duration>(std::chrono::duration<double>(s));
-}
-
-// Song time at the start of (order,row); 0 when libopenmpt cannot tell.
-double song_time_at(openmpt::module_ext& m, int order, int row) {
-  if (order == 0 && row == 0) return 0.0;
-#if OPENMPT_API_VERSION_AT_LEAST(0, 8, 0)
-  const double t = m.get_time_at_position(order, row);
-  if (std::isfinite(t) && t >= 0.0) return t;
-#else
-  (void)m;
-#endif
-  return 0.0;
-}
-
-// Where a looping song resumes after its last row; (0,0) when unknown.
-void restart_position(openmpt::module_ext& m, int seen_order, int seen_row, int& order, int& row) {
-  order = 0;
-  row = 0;
-#if OPENMPT_API_VERSION_AT_LEAST(0, 8, 0)
-  const int sub = std::max(0, m.get_selected_subsong());
-  if (sub < m.get_num_subsongs()) {
-    order = m.get_restart_order(sub);
-    row = m.get_restart_row(sub);
-    if (order >= 0 && order < m.get_num_orders() && row >= 0) return;
-  }
-#endif
-  // Older libopenmpt: the position it reported when it rewound at the end, if seen.
-  if (seen_order >= 0 && seen_order < m.get_num_orders() && seen_row >= 0) {
-    order = seen_order;
-    row = seen_row;
-  } else {
-    order = 0;
-    row = 0;
-  }
 }
 
 }  // namespace
@@ -303,7 +271,13 @@ void Player::drain_commands() {
             m->set_repeat_count(c.flag ? -1 : 0);
             if (c.flag && (audio_ended_ || in_tail_)) {  // the song already ended: loop it as it would have
               int order = 0, row = 0;
-              restart_position(*m, restart_order_, restart_row_, order, row);
+              if (song_->restart_order >= 0) {
+                order = song_->restart_order;
+                row = song_->restart_row;
+              } else if (restart_order_ >= 0 && restart_order_ < m->get_num_orders() && restart_row_ >= 0) {
+                order = restart_order_;  // restart unknown: where libopenmpt rewound at the end
+                row = restart_row_;
+              }
               m->set_position_order_row(order, row);
               seeked(*m);
             }
@@ -324,6 +298,13 @@ void Player::drain_commands() {
   }
 }
 
+bool Player::is_wrap(int order, int row, double row_start_raw) const {
+  const double pos = row_start_raw - pos_offset_;  // song time where the new row was first seen
+  if (pos < song_->duration_s - kWrapToleranceS) return false;
+  if (song_->restart_order < 0) return true;  // restart position unknown
+  return order == song_->restart_order && row == song_->restart_row;
+}
+
 void Player::note_row(int offset, double row_start_raw, PendingRow* rows, int& nrows, int cap) {
   openmpt::module_ext& m = *song_->module;
   const int order = m.get_current_order();
@@ -333,7 +314,7 @@ void Player::note_row(int offset, double row_start_raw, PendingRow* rows, int& n
   if (!start) {
     if (in_tail_ || (order == last_order_ && row == last_row_)) return;
     const bool backward = order < last_order_ || (order == last_order_ && row < last_row_);
-    if (backward && song_pos(m) >= song_->duration_s - kWrapToleranceS) {
+    if (backward && is_wrap(order, row, row_start_raw)) {
       if (!audio_loop_) {
         in_tail_ = true;  // libopenmpt rewound to its restart point while rendering the tail
         restart_order_ = order;
@@ -341,7 +322,8 @@ void Player::note_row(int offset, double row_start_raw, PendingRow* rows, int& n
         return;
       }
       // The song looped: libopenmpt's position keeps counting, so rebase it.
-      pos_offset_ = row_start_raw - song_time_at(m, order, row);
+      // restart_time_s is precomputed off the audio thread: no libopenmpt query here.
+      pos_offset_ = row_start_raw - song_->restart_time_s;
     }
   }
   const double row_start = std::max(0.0, row_start_raw - pos_offset_);
