@@ -1,7 +1,13 @@
 #pragma once
 
 // Per-instrument sample and envelope art, extracted with libxmp.
-// Interface contract from #1; the body is filled by issue 0.5.
+// Read once per song on the loader thread; playback stays on libopenmpt.
+//
+// Entries are indexed like libxmp's instruments (inst[0] = instrument 1). libxmp and
+// libopenmpt may disagree on the instrument count; consumers match by index, and a missing
+// entry or one with has_art == false means a compact row.
+// Wave and peaks use the whole sample, as the design reference does.
+// Unloadable input yields an empty InstrumentArt. No stderr output, no throws.
 
 #include <cstddef>
 #include <memory>
@@ -27,5 +33,18 @@ struct InstrumentArt {
 };
 
 std::shared_ptr<const InstrumentArt> extract_instrument_art(std::span<const std::byte> file);
+
+// Static sparkline glyphs (U+2581..U+2588). Pure helpers, ported from the design reference.
+// Loop entries use `wave` (signed, mapped to 0..1); one-shots use `peaks` (or |wave| when
+// the sample has at most 64 frames).
+std::u32string wave_glyphs(const InstrumentArt::Entry& e, int n);
+// Volume envelope sampled at n points; n x U+2500 when the entry has no envelope.
+std::u32string env_glyphs(const InstrumentArt::Entry& e, int n);
+// "8-bit", "16-bit" or "mixed", over entries with art (none: "8-bit").
+std::string bits_label(const InstrumentArt& art);
+// Sum of `bytes` over entries with art.
+std::size_t total_bytes(const InstrumentArt& art);
+// bytes / 1024 with one decimal and " KB", like JS toFixed(1).
+std::string kb_label(std::size_t bytes);
 
 }  // namespace modconductor
