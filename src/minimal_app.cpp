@@ -85,7 +85,10 @@ class MinimalApp {
   void tick() {
     poll();
     snap_ = player_.snapshot(PlayerClock::now());
-    if (snap_.finished) {
+    // While a load is in flight the snapshot still describes the old song, but
+    // Session already points at the track being loaded: advancing now would
+    // step past that track. The swapped-in song brings a new generation.
+    if (snap_.finished && !future_.valid()) {
       if (auto id = session_.on_finished(snap_.song_generation)) request(*id);
     }
   }
@@ -232,15 +235,64 @@ class MinimalApp {
   std::function<void()> quit_;
 };
 
+// Posts Event::Custom about every kTick from its own thread.
+//
+// ScreenInteractive::Post reads its task sender without a lock, and the main
+// thread replaces it in Install() and resets it in ExitNow(). So the timer is
+// started only from inside the loop (after Install) and stopped on the main
+// thread before the app asks FTXUI to exit.
+class Ticker {
+ public:
+  explicit Ticker(ftxui::ScreenInteractive& screen) : screen_(screen) {}
+
+  void start() {
+    if (thread_.joinable()) return;
+    thread_ = std::jthread([this](std::stop_token st) {
+      std::mutex m;
+      std::condition_variable_any cv;
+      while (!st.stop_requested()) {
+        std::unique_lock lock(m);
+        if (cv.wait_for(lock, st, kTick, [] { return false; })) break;
+        if (st.stop_requested()) break;
+        screen_.PostEvent(ftxui::Event::Custom);
+      }
+    });
+  }
+
+  // Called on the main thread; once it returns, no PostEvent is in progress.
+  void stop() {
+    if (!thread_.joinable()) return;
+    thread_.request_stop();
+    thread_.join();
+    stopped_ = true;
+  }
+
+  bool stopped() const { return stopped_; }
+
+ private:
+  ftxui::ScreenInteractive& screen_;
+  std::jthread thread_;
+  bool stopped_ = false;
+};
+
 }  // namespace
 
 MinimalAppResult run_minimal_app(Player& player, Session& session, TrackId first) {
   using namespace ftxui;
   MinimalApp app(player, session);
   auto screen = ScreenInteractive::FitComponent();
-  app.set_quit(screen.ExitLoopClosure());
+  Ticker ticker(screen);
+  auto quit = screen.ExitLoopClosure();
+  app.set_quit([&] {
+    ticker.stop();
+    quit();
+  });
 
-  auto renderer = Renderer([&] { return app.render(); });
+  auto renderer = Renderer([&] {
+    // Draw runs inside the loop, after Install has set up FTXUI's task sender.
+    if (!ticker.stopped()) ticker.start();
+    return app.render();
+  });
   auto component = CatchEvent(renderer, [&](const Event& e) {
     if (e == Event::Custom) {
       app.tick();
@@ -255,29 +307,22 @@ MinimalAppResult run_minimal_app(Player& player, Session& session, TrackId first
       return true;
     }
     if (e == Event::Character('q')) {
+      ticker.stop();
       screen.Exit();
       return true;
+    }
+    if (e == Event::CtrlC) {
+      ticker.stop();
+      return false;  // unhandled: FTXUI exits as usual
     }
     return false;
   });
 
   app.request(first);
 
-  std::jthread timer([&screen](std::stop_token st) {
-    std::mutex m;
-    std::condition_variable_any cv;
-    while (!st.stop_requested()) {
-      std::unique_lock lock(m);
-      if (cv.wait_for(lock, st, kTick, [] { return false; })) break;
-      if (st.stop_requested()) break;
-      screen.PostEvent(Event::Custom);
-    }
-  });
-
   screen.Loop(component);  // restores the terminal on q and on Ctrl+C
 
-  timer.request_stop();
-  timer.join();
+  ticker.stop();
   app.stop_loader();
   return app.result();
 }
