@@ -4,15 +4,12 @@
 
 #include <chrono>
 #include <cmath>
-#include <condition_variable>
 #include <cstdio>
 #include <exception>
 #include <functional>
 #include <future>
 #include <memory>
-#include <mutex>
 #include <optional>
-#include <stop_token>
 #include <string>
 #include <thread>
 #include <utility>
@@ -20,6 +17,7 @@
 
 #include <ftxui/component/component.hpp>
 #include <ftxui/component/event.hpp>
+#include <ftxui/component/loop.hpp>
 #include <ftxui/component/screen_interactive.hpp>
 #include <ftxui/dom/elements.hpp>
 
@@ -34,6 +32,7 @@ namespace {
 using namespace std::chrono_literals;
 
 constexpr auto kTick = 66ms;  // about 15 frames per second
+constexpr auto kPoll = 10ms;  // input latency bound of the main loop
 
 // Terminal-safe text: invalid UTF-8 becomes '?', control characters spaces.
 std::string safe(std::string_view s) { return clean_title(sanitize_utf8(s)); }
@@ -143,6 +142,7 @@ class MinimalApp {
     }
     lines.push_back(text(meta));
 
+    // Track has no order count, so the total reads "--" until 0.4 fills SongInfo.
     const std::string nord = norders > 0 ? pad2(norders) : std::string("--");
     std::string pos;
     if (snap_.has_song && snap_.has_frame) {
@@ -235,64 +235,15 @@ class MinimalApp {
   std::function<void()> quit_;
 };
 
-// Posts Event::Custom about every kTick from its own thread.
-//
-// ScreenInteractive::Post reads its task sender without a lock, and the main
-// thread replaces it in Install() and resets it in ExitNow(). So the timer is
-// started only from inside the loop (after Install) and stopped on the main
-// thread before the app asks FTXUI to exit.
-class Ticker {
- public:
-  explicit Ticker(ftxui::ScreenInteractive& screen) : screen_(screen) {}
-
-  void start() {
-    if (thread_.joinable()) return;
-    thread_ = std::jthread([this](std::stop_token st) {
-      std::mutex m;
-      std::condition_variable_any cv;
-      while (!st.stop_requested()) {
-        std::unique_lock lock(m);
-        if (cv.wait_for(lock, st, kTick, [] { return false; })) break;
-        if (st.stop_requested()) break;
-        screen_.PostEvent(ftxui::Event::Custom);
-      }
-    });
-  }
-
-  // Called on the main thread; once it returns, no PostEvent is in progress.
-  void stop() {
-    if (!thread_.joinable()) return;
-    thread_.request_stop();
-    thread_.join();
-    stopped_ = true;
-  }
-
-  bool stopped() const { return stopped_; }
-
- private:
-  ftxui::ScreenInteractive& screen_;
-  std::jthread thread_;
-  bool stopped_ = false;
-};
-
 }  // namespace
 
 MinimalAppResult run_minimal_app(Player& player, Session& session, TrackId first) {
   using namespace ftxui;
   MinimalApp app(player, session);
   auto screen = ScreenInteractive::FitComponent();
-  Ticker ticker(screen);
-  auto quit = screen.ExitLoopClosure();
-  app.set_quit([&] {
-    ticker.stop();
-    quit();
-  });
+  app.set_quit(screen.ExitLoopClosure());
 
-  auto renderer = Renderer([&] {
-    // Draw runs inside the loop, after Install has set up FTXUI's task sender.
-    if (!ticker.stopped()) ticker.start();
-    return app.render();
-  });
+  auto renderer = Renderer([&] { return app.render(); });
   auto component = CatchEvent(renderer, [&](const Event& e) {
     if (e == Event::Custom) {
       app.tick();
@@ -307,22 +258,33 @@ MinimalAppResult run_minimal_app(Player& player, Session& session, TrackId first
       return true;
     }
     if (e == Event::Character('q')) {
-      ticker.stop();
       screen.Exit();
       return true;
     }
-    if (e == Event::CtrlC) {
-      ticker.stop();
-      return false;  // unhandled: FTXUI exits as usual
-    }
-    return false;
+    return false;  // Ctrl+C, Ctrl+Z and the rest: FTXUI's defaults
   });
 
   app.request(first);
 
-  screen.Loop(component);  // restores the terminal on q and on Ctrl+C
+  // The frame tick is driven from this (the main) thread. ScreenInteractive::Post
+  // reads its task sender without a lock, and the main thread replaces it in
+  // Install() and resets it in ExitNow() (on q, Ctrl+C, Ctrl+Z, SIGTERM...), so
+  // no other thread may post. RunOnce handles pending input and redraws only
+  // when something invalidated the frame.
+  {
+    Loop loop(&screen, component);  // restores the terminal when it goes out of scope
+    auto next_tick = std::chrono::steady_clock::now();
+    while (!loop.HasQuitted()) {
+      const auto now = std::chrono::steady_clock::now();
+      if (now >= next_tick) {
+        screen.PostEvent(Event::Custom);
+        next_tick = now + kTick;
+      }
+      loop.RunOnce();
+      std::this_thread::sleep_for(kPoll);
+    }
+  }
 
-  ticker.stop();
   app.stop_loader();
   return app.result();
 }
