@@ -17,6 +17,11 @@ namespace {
 
 int roundHalfUp(double v) { return static_cast<int>(std::floor(v + 0.5)); }
 
+// While a load is in flight m.song still belongs to m.shown, not to the playing track.
+bool songIsPlaying(const FrameModel& m) {
+  const std::optional<TrackId> playing = m.session.playing();
+  return m.song && playing && (!m.shown || *m.shown == *playing);
+}
 int songChannels(const FrameModel& m) { return m.song ? m.song->nch : 0; }
 
 std::string upper(std::string s) {
@@ -292,7 +297,7 @@ void PlaylistPanel::draw(CellGrid& g, const Rect& r, const FrameModel& m) const 
       const std::string l2 = !t->artist.empty() ? clean_title(sanitize_utf8(t->artist)) : t->type + " · " + std::to_string(t->nch) + "ch";
       g.text(x + 4, ly, l2, pal::dim, {}, w - 18);
       double dur = t->duration_s;
-      if (is_playing && m.song) dur = m.song->duration_s;
+      if (is_playing && songIsPlaying(m)) dur = m.song->duration_s;
       g.rtext(x + w - 5, ly, dur > 0 && std::isfinite(dur) ? fmtTime(dur) : std::string("··:··"), pal::dim);
     }
   }
@@ -354,7 +359,8 @@ Action PlaylistPanel::hitTest(const Rect& r, const MouseEvent& e, const FrameMod
     if (m.ui.drag.owner != PanelId::Playlist || m.ui.drag.kind != kPlThumb || vis < 3 || !bar.maxS) return {};
     const int range = bar.trackH - bar.th;
     if (range <= 0) return {};
-    const int ty = clamp(bar.ty + (e.y - m.ui.drag.last_y), 0, range);
+    // Absolute mapping: the thumb centre follows the pointer row.
+    const int ty = clamp(e.y - (y + 3 + 1) - bar.th / 2, 0, range);
     return panelAction(kPlScrollTo, clamp(roundHalfUp(static_cast<double>(ty) * bar.maxS / range), 0, bar.maxS));
   }
   if (e.kind == MK::WheelUp || e.kind == MK::WheelDown) {

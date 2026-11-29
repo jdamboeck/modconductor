@@ -733,7 +733,7 @@ void mouseTests() {
     MouseEvent d;
     d.kind = MK::Drag;
     d.x = 32;
-    d.y = 6 + 8;
+    d.y = 6 + 10;
     rig.mouse(d, 10ms);
     CHECK_EQ(rig.m.ui.pl_scroll, 22);  // thumb at the bottom of the track
     d.y = 6 + 4;
@@ -741,6 +741,9 @@ void mouseTests() {
     CHECK(rig.m.ui.pl_scroll > 0 && rig.m.ui.pl_scroll < 22);
     d.y = 0;  // beyond the top clamps
     rig.mouse(d, 30ms);
+    CHECK_EQ(rig.m.ui.pl_scroll, 0);
+    d.y = 1;  // still above the track: absolute mapping, no drift
+    rig.mouse(d, 35ms);
     CHECK_EQ(rig.m.ui.pl_scroll, 0);
     MouseEvent up;
     up.kind = MK::Release;
