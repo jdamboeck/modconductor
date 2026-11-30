@@ -8,8 +8,10 @@
 #include <string>
 #include <vector>
 
+#include <libopenmpt/libopenmpt.hpp>
 #include <xmp.h>
 
+#include "core/song_info.hpp"
 #include "core/xmp_art.hpp"
 #include "support/check.hpp"
 #include "support/make_module.hpp"
@@ -307,7 +309,8 @@ int main() {
     {
       xmp_context ctx = xmp_create_context();
       const int rc = xmp_load_module_from_memory(ctx, raw.data(), static_cast<long>(raw.size()));
-      CHECK(rc != 0);  // proves the case is real for the installed libxmp (4.7.x rejects it)
+      // libxmp 4.7.x rejects this file; a future libxmp may accept it, and the art must still be right.
+      if (rc == 0) std::printf("note: installed libxmp loads the short-header XM itself\n");
       if (rc == 0) xmp_release_module(ctx);
       xmp_free_context(ctx);
     }
@@ -330,6 +333,15 @@ int main() {
       CHECK_EQ(art->inst[0].env[2].second, 8);
     }
     CHECK(art->inst[2].env.empty());
+    // SongInfo fallback: unnamed instruments take the sample name from the repaired art.
+    {
+      std::vector<std::uint8_t> bytes8(raw_u8.begin(), raw_u8.end());
+      openmpt::module mod(bytes8.data(), bytes8.size());
+      auto info = build_song_info(mod, art.get());
+      REQUIRE(info->inst_names.size() >= 3);
+      CHECK_EQ(info->inst_names[0], std::string("first"));
+      CHECK_EQ(info->inst_names[2], std::string("third"));
+    }
     CHECK(!art->inst[1].has_art);
     CHECK(art->inst[2].has_art);
     CHECK_EQ(art->inst[2].sample_name, std::string("third"));
