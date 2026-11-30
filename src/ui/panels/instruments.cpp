@@ -36,8 +36,8 @@ float at(std::span<const float> v, int n) {
   return n >= 1 && static_cast<std::size_t>(n) <= v.size() ? v[static_cast<std::size_t>(n - 1)] : 0.0f;
 }
 
-// "(unnamed)" stands back from real names: halfway between dim and faint.
-constexpr Rgb kUnnamedCol = mix(pal::dim, pal::faint, 0.5);
+// "(unnamed)" stands back from real names: closer to faint than to dim.
+constexpr Rgb kUnnamedCol = mix(pal::dim, pal::faint, 0.65);
 
 constexpr Rgb nameColor(const InstRow& I) { return I.unnamed ? kUnnamedCol : pal::fg; }
 
