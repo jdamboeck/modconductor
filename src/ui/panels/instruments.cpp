@@ -202,7 +202,7 @@ void drawInstruments(CellGrid& g, const Rect& r, const InstData& d, const InstLi
       const InstRow& I = *p;
       const Rgb col = insColor(I.n);
       const float lev = at(live.level, I.n), fl = at(live.flash, I.n);
-      if (fl > 0.05f) g.bgfill(r.x + 1, y, r.w - 2, 1, mix(pal::bg, col, static_cast<double>(fl) * 0.22));
+      if (fl > 0.05f) g.bgfill(r.x + 1, y, r.w - (bar.shown ? 3 : 2), 1, mix(pal::bg, col, static_cast<double>(fl) * 0.22));
       if (!I.art) {
         drawCompactRow(g, r, I, y, lev);
         y += 1;
