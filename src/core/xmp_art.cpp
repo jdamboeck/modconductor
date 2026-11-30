@@ -129,6 +129,8 @@ std::optional<std::vector<std::byte>> normaliseXmInstrumentHeaders(std::span<con
     if (nsm > kMaxSamples) return std::nullopt;
     std::uint64_t total = isz;
     if (nsm > 0) {
+      // The sample header size field sits at +29..+32 and must lie inside the instrument header.
+      if (isz < 33) return std::nullopt;
       const std::uint64_t shs = rd(pos + 29, 4);
       if (shs < 4 || shs > kMaxSampleHdr) return std::nullopt;
       const std::uint64_t hdrs = pos + isz;

@@ -1,6 +1,8 @@
 // InstrumentArt extraction (libxmp) and the pure glyph/label helpers (issue 0.5).
 
 #include <cmath>
+#include <memory>
+#include <span>
 #include <cstdint>
 #include <cstdio>
 #include <string>
@@ -150,13 +152,25 @@ std::vector<std::uint8_t> make_short_header_xm() {
   b.push_back(0);
   put16(b, 64);
   put16(b, 0);
-  auto full = [&](const char* sname, std::vector<std::int8_t> data) {
+  auto full = [&](const char* sname, std::vector<std::int8_t> data,
+                  std::vector<std::pair<int, int>> env = {}) {
     put32(b, 263);
     put_str(b, "", 22);  // unnamed instrument
     b.push_back(0);
     put16(b, 1);
     put32(b, 40);
-    pad(b, 263 - 33);  // rest of the instrument header (no envelopes)
+    pad(b, 96);  // key map
+    for (int k = 0; k < 12; ++k) {
+      const bool have = k < static_cast<int>(env.size());
+      put16(b, have ? static_cast<unsigned>(env[k].first) : 0);
+      put16(b, have ? static_cast<unsigned>(env[k].second) : 0);
+    }
+    pad(b, 48);  // pan envelope
+    b.push_back(static_cast<std::uint8_t>(env.size()));
+    b.push_back(0);
+    pad(b, 6);                               // sustain/loop points
+    b.push_back(env.empty() ? 0 : 1);        // volume envelope on
+    pad(b, 5 + 2 + 22);                      // pan type, vibrato, fadeout, reserved
     put32(b, static_cast<unsigned>(data.size()));
     put32(b, 0);
     put32(b, 0);
@@ -173,7 +187,7 @@ std::vector<std::uint8_t> make_short_header_xm() {
       prev = v;
     }
   };
-  full("first", {0, 32, 64, 32, 0, -32, -64, -32});
+  full("first", {0, 32, 64, 32, 0, -32, -64, -32}, {{0, 64}, {12, 40}, {30, 8}});
   put32(b, 4);  // short instrument header: just the size field
   full("third", {10, 20, 30, 40, 30, 20, 10, 0});
   return b;
@@ -288,7 +302,8 @@ int main() {
 
   // XM with an instrument header shorter than 29 bytes: repaired in memory.
   {
-    const auto raw = to_bytes(make_short_header_xm());
+    const auto raw_u8 = make_short_header_xm();
+    const auto raw = to_bytes(raw_u8);
     {
       xmp_context ctx = xmp_create_context();
       const int rc = xmp_load_module_from_memory(ctx, raw.data(), static_cast<long>(raw.size()));
@@ -301,6 +316,20 @@ int main() {
     CHECK(art->inst[0].has_art);
     CHECK_EQ(art->inst[0].sample_name, std::string("first"));
     CHECK_EQ(art->inst[0].frames, 8);
+    CHECK_EQ(art->inst[0].bits, 8);
+    {
+      REQUIRE(art->inst[0].wave.size() == 8);
+      const float want[8] = {0.0f, 0.25f, 0.5f, 0.25f, 0.0f, -0.25f, -0.5f, -0.25f};
+      for (int i = 0; i < 8; ++i) CHECK(std::fabs(art->inst[0].wave[static_cast<std::size_t>(i)] - want[i]) < 1e-6);
+      REQUIRE(art->inst[0].env.size() == 3);
+      CHECK_EQ(art->inst[0].env[0].first, 0);
+      CHECK_EQ(art->inst[0].env[0].second, 64);
+      CHECK_EQ(art->inst[0].env[1].first, 12);
+      CHECK_EQ(art->inst[0].env[1].second, 40);
+      CHECK_EQ(art->inst[0].env[2].first, 30);
+      CHECK_EQ(art->inst[0].env[2].second, 8);
+    }
+    CHECK(art->inst[2].env.empty());
     CHECK(!art->inst[1].has_art);
     CHECK(art->inst[2].has_art);
     CHECK_EQ(art->inst[2].sample_name, std::string("third"));
@@ -312,11 +341,24 @@ int main() {
     REQUIRE(fixed.has_value());
     CHECK_EQ(fixed->size(), raw.size() + 25);
 
+    auto libxmp_loads = [](const std::vector<std::byte>& v) {
+      xmp_context c = xmp_create_context();
+      const bool ok = xmp_load_module_from_memory(c, v.data(), static_cast<long>(v.size())) == 0;
+      if (ok) xmp_release_module(c);
+      xmp_free_context(c);
+      return ok;
+    };
+    // Where neither libxmp nor the repair accepts the bytes, the art must be empty.
+    auto expect_safe = [&](const std::vector<std::byte>& v) {
+      auto a = extract_instrument_art(v);
+      REQUIRE(a != nullptr);
+      if (!libxmp_loads(v) && !normaliseXmInstrumentHeaders(v).has_value()) CHECK(a->inst.empty());
+    };
+
     // Malformed inputs: every truncation point returns empty art and does not crash.
     for (std::size_t n = 0; n < raw.size(); n += 7) {
       std::vector<std::byte> cut(raw.begin(), raw.begin() + static_cast<std::ptrdiff_t>(n));
-      auto a = extract_instrument_art(cut);
-      CHECK(a != nullptr);
+      expect_safe(cut);
       CHECK(!normaliseXmInstrumentHeaders(cut).has_value() || n >= raw.size());
     }
     // Truncated inside the pattern, instrument header and sample data specifically.
@@ -325,8 +367,8 @@ int main() {
     for (std::size_t n : {pat, inst1_hdr, last_data}) {
       std::vector<std::byte> cut(raw.begin(), raw.begin() + static_cast<std::ptrdiff_t>(n));
       CHECK(!normaliseXmInstrumentHeaders(cut).has_value());
-      // libxmp itself may accept some truncations on its own; we only require a safe result.
-      CHECK(extract_instrument_art(cut) != nullptr);
+      // libxmp itself may accept some truncations on its own; then we only require a safe result.
+      expect_safe(cut);
     }
     // Header size 0 and absurd sizes.
     auto bad = raw;
@@ -334,9 +376,26 @@ int main() {
       for (unsigned v : {0u, 0xFFFFFFFFu, 0x7FFFFFF0u}) {
         bad = raw;
         for (int k = 0; k < 4; ++k) bad[off + static_cast<std::size_t>(k)] = static_cast<std::byte>((v >> (8 * k)) & 0xFF);
-        CHECK(extract_instrument_art(bad) != nullptr);
+        expect_safe(bad);
         CHECK(!normaliseXmInstrumentHeaders(bad).has_value());
       }
+    }
+    // Instrument header of 29..32 bytes declaring a sample, ending exactly at the end of the file:
+    // the sample header size field (+29..+32) is not inside the header; no read past the buffer.
+    for (unsigned isz = 29; isz <= 32; ++isz) {
+      std::vector<std::uint8_t> b(raw_u8.begin(), raw_u8.begin() + 60 + 276 + 9);
+      b[72] = 1;
+      b[73] = 0;  // one instrument
+      put32(b, isz);
+      pad(b, 22);
+      b.push_back(0);
+      put16(b, 1);  // one sample
+      pad(b, isz - 29);
+      const std::size_t n = b.size();
+      auto exact = std::make_unique<std::byte[]>(n);  // exact size: a span assertion or ASAN sees an overrun
+      for (std::size_t i = 0; i < n; ++i) exact[i] = static_cast<std::byte>(b[i]);
+      CHECK(!normaliseXmInstrumentHeaders(std::span<const std::byte>(exact.get(), n)).has_value());
+      expect_safe(std::vector<std::byte>(exact.get(), exact.get() + n));
     }
     // Too many instruments / patterns declared.
     bad = raw;
