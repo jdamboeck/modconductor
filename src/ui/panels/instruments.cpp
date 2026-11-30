@@ -151,7 +151,8 @@ InstBar instScrollbar(int lines, int inner_h, int scroll) {
   b.track_h = inner_h - 2;
   const int max_s = lines - inner_h;
   const int sc = std::clamp(scroll, 0, max_s);
-  b.th = std::clamp(static_cast<int>(std::lround(static_cast<double>(b.track_h) * inner_h / lines)), 1, b.track_h);
+  b.th = std::clamp(static_cast<int>(std::lround(static_cast<double>(b.track_h) * inner_h / lines)),
+                         std::min(2, b.track_h), b.track_h);  // min 2 like the playlist bar
   const int range = b.track_h - b.th;
   b.ty = range > 0 ? static_cast<int>(std::lround(static_cast<double>(range) * sc / max_s)) : 0;
   return b;
@@ -230,6 +231,7 @@ void drawInstruments(CellGrid& g, const Rect& r, const InstData& d, const InstLi
     }
     return;  // no footer while the list scrolls
   }
+  if (!full) return;  // compact never has a footer
   const int fy = r.y + r.h - 2;
   if (fy >= y) {
     g.text(r.x + 2, fy, "wave · env · channels · hits", pal::dim);

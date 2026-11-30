@@ -402,6 +402,9 @@ void testForcedFullScrollbar() {
   g.clear();
   drawInstruments(g, {0, 0, 40, 16}, d, InstLive{}, InstOpts{});
   CHECK_EQ(g.get(38, 1).ch, U' ');
+  for (int y = 1; y < 15; ++y) CHECK_EQ(rowText(g, 2, y, 40).find("wave"), std::string::npos);  // compact: no footer
+  // A long list in a small box keeps a thumb of at least 2 cells, like the playlist.
+  CHECK(instScrollbar(500, 20, 0).th >= 2);
 }
 
 void testNoScrollByItself() {
