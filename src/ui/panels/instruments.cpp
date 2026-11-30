@@ -65,6 +65,8 @@ InstData buildInstData(const SongInfo* song, const InstrumentArt* art) {
   if (!song) return d;
   const std::size_t count = song->inst_names.size();
   d.rows.resize(count);
+  bool b8 = false, b16 = false;
+  std::size_t bytes = 0;
   for (std::size_t i = 0; i < count; ++i) {
     InstRow& I = d.rows[i];
     I.n = static_cast<int>(i) + 1;
@@ -80,6 +82,8 @@ InstData buildInstData(const SongInfo* song, const InstrumentArt* art) {
     if (!e) continue;
     I.art = true;
     ++d.with_art;
+    (e->bits == 16 ? b16 : b8) = true;
+    bytes += e->bytes;
     I.wave_empty = e->loop ? e->wave.empty() : (e->peaks.empty() && e->wave.empty());
     I.wave14 = utf8(wave_glyphs(*e, 14));
     I.wave6 = utf8(wave_glyphs(*e, 6));
@@ -87,8 +91,9 @@ InstData buildInstData(const SongInfo* song, const InstrumentArt* art) {
     I.loop = e->loop ? "loop" : "1-shot";
     I.smp = std::to_string(e->frames) + " smp";
   }
-  d.bits = art ? bits_label(*art) : "8-bit";
-  d.kb = kb_label(art ? total_bytes(*art) : 0);
+  // Only art entries that have an instrument row count (libxmp may report more than the song).
+  d.bits = b8 && b16 ? "mixed" : b16 ? "16-bit" : "8-bit";
+  d.kb = kb_label(bytes);
   return d;
 }
 
