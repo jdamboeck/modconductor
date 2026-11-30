@@ -11,6 +11,7 @@
 
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <utility>
@@ -33,6 +34,11 @@ struct InstrumentArt {
 };
 
 std::shared_ptr<const InstrumentArt> extract_instrument_art(std::span<const std::byte> file);
+
+// In-memory repair for XM files whose instrument headers are shorter than 29 bytes (libxmp
+// rejects them, libopenmpt plays them). Returns a normalised copy, or nullopt when the input
+// is not an XM, needs no repair, or is inconsistent. Never reads out of bounds.
+std::optional<std::vector<std::byte>> normaliseXmInstrumentHeaders(std::span<const std::byte> file);
 
 // Static sparkline glyphs (U+2581..U+2588). Pure helpers, ported from the design reference.
 // Loop entries use `wave` (signed, mapped to 0..1); one-shots use `peaks` (or |wave| when

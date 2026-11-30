@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 
 namespace modconductor {
 
@@ -76,12 +77,91 @@ double env_at(const std::vector<std::pair<int, int>>& e, double t) {
 
 }  // namespace
 
+std::optional<std::vector<std::byte>> normaliseXmInstrumentHeaders(std::span<const std::byte> in) {
+  constexpr std::size_t kSig = 17, kFixedHdr = 60;
+  constexpr std::uint64_t kMaxInst = 256, kMaxPat = 256, kMaxSamples = 16, kMaxSampleHdr = 256;
+  if (in.size() < kFixedHdr + 4 + 16 || std::memcmp(in.data(), "Extended Module: ", kSig) != 0)
+    return std::nullopt;
+  const std::uint64_t size = in.size();
+  auto rd = [&](std::uint64_t off, int n) -> std::uint64_t {
+    std::uint64_t v = 0;
+    for (int i = n - 1; i >= 0; --i) v = (v << 8) | static_cast<std::uint8_t>(in[off + static_cast<std::uint64_t>(i)]);
+    return v;
+  };
+  const std::uint64_t hsize = rd(kFixedHdr, 4);
+  if (hsize < 20 || kFixedHdr + hsize > size) return std::nullopt;
+  const std::uint64_t npat = rd(70, 2), ninst = rd(72, 2);
+  if (npat > kMaxPat || ninst > kMaxInst) return std::nullopt;
+
+  std::vector<std::byte> out;
+  out.reserve(in.size() + ninst * 29);
+  auto copy = [&](std::uint64_t from, std::uint64_t n) {
+    out.insert(out.end(), in.begin() + static_cast<std::ptrdiff_t>(from),
+               in.begin() + static_cast<std::ptrdiff_t>(from + n));
+  };
+  std::uint64_t pos = kFixedHdr + hsize;
+  copy(0, pos);
+  for (std::uint64_t p = 0; p < npat; ++p) {
+    if (pos + 9 > size) return std::nullopt;
+    const std::uint64_t hl = rd(pos, 4), packed = rd(pos + 7, 2);
+    if (hl < 9 || hl > 1024 || pos + hl + packed > size) return std::nullopt;
+    copy(pos, hl + packed);
+    pos += hl + packed;
+  }
+  bool repaired = false;
+  for (std::uint64_t i = 0; i < ninst; ++i) {
+    if (pos + 4 > size) return std::nullopt;
+    const std::uint64_t isz = rd(pos, 4);
+    if (isz < 4 || isz > size - pos) return std::nullopt;
+    if (isz < 29) {
+      // Short header: nothing but (part of) the name, no samples.
+      std::byte hdr[29] = {};
+      hdr[0] = std::byte{29};
+      for (std::uint64_t k = 4; k < isz; ++k) hdr[k] = in[pos + k];
+      hdr[27] = hdr[28] = std::byte{0};  // number of samples: none
+      out.insert(out.end(), hdr, hdr + 29);
+      pos += isz;
+      repaired = true;
+      continue;
+    }
+    if (pos + 29 > size) return std::nullopt;
+    const std::uint64_t nsm = rd(pos + 27, 2);
+    if (nsm > kMaxSamples) return std::nullopt;
+    std::uint64_t total = isz;
+    if (nsm > 0) {
+      // The sample header size field sits at +29..+32 and must lie inside the instrument header.
+      if (isz < 33) return std::nullopt;
+      const std::uint64_t shs = rd(pos + 29, 4);
+      if (shs < 4 || shs > kMaxSampleHdr) return std::nullopt;
+      const std::uint64_t hdrs = pos + isz;
+      if (hdrs + nsm * shs > size) return std::nullopt;
+      total += nsm * shs;
+      for (std::uint64_t k = 0; k < nsm; ++k) {
+        total += rd(hdrs + k * shs, 4);
+        if (pos + total > size) return std::nullopt;
+      }
+    }
+    copy(pos, total);
+    pos += total;
+  }
+  if (!repaired) return std::nullopt;
+  if (pos < size) copy(pos, size - pos);
+  return out;
+}
+
 std::shared_ptr<const InstrumentArt> extract_instrument_art(std::span<const std::byte> file) {
   auto art = std::make_shared<InstrumentArt>();
   if (file.empty()) return art;
   xmp_context ctx = xmp_create_context();
   if (ctx == nullptr) return art;
-  if (xmp_load_module_from_memory(ctx, file.data(), static_cast<long>(file.size())) == 0) {
+  std::optional<std::vector<std::byte>> fixed;
+  bool loaded = xmp_load_module_from_memory(ctx, file.data(), static_cast<long>(file.size())) == 0;
+  if (!loaded && file.size() >= 17 && std::memcmp(file.data(), "Extended Module: ", 17) == 0) {
+    // libxmp rejects XMs with instrument headers shorter than 29 bytes; retry once on a padded copy.
+    fixed = normaliseXmInstrumentHeaders(file);
+    if (fixed) loaded = xmp_load_module_from_memory(ctx, fixed->data(), static_cast<long>(fixed->size())) == 0;
+  }
+  if (loaded) {
     xmp_module_info mi{};
     xmp_get_module_info(ctx, &mi);
     const xmp_module* mod = mi.mod;
