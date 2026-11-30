@@ -41,6 +41,7 @@ using namespace std::chrono_literals;
 
 constexpr auto kTick = 50ms;  // ~20 frames per second
 constexpr auto kPoll = 10ms;  // input latency bound of the main loop
+constexpr const char* kHideEmptyKey = "instruments.hide_empty";
 
 class App final : public Commands {
  public:
@@ -52,6 +53,7 @@ class App final : public Commands {
 
   void set_quit(std::function<void()> quit) { quit_ = std::move(quit); }
   const AppResult& result() const { return result_; }
+  UiState& ui() { return model_.ui; }
 
   // Asks for `id` to be played: starts loading it, or queues it behind the
   // load in flight (whose result is then dropped).
@@ -248,6 +250,7 @@ AppResult ConductorApp::run(Player& player, Session& session, Settings& settings
   auto renderer = ftxui::Renderer([grid] { return grid; });
   auto component = ftxui::CatchEvent(renderer, [&app](const ftxui::Event& e) { return app.onEvent(e); });
 
+  app.ui().inst_hide_empty = settings.get(kHideEmptyKey).value_or("0") == "1";
   app.request(first);
   app.tick();
 
@@ -270,6 +273,7 @@ AppResult ConductorApp::run(Player& player, Session& session, Settings& settings
   AppResult result = app.result();
   settings.set_volume(player.volume());
   settings.set_favorites(session.favourite_paths());
+  settings.set(kHideEmptyKey, app.ui().inst_hide_empty ? "1" : "0");
   result.settings_saved = settings.save();
   return result;
 }

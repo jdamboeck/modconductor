@@ -71,6 +71,12 @@ struct UiState {
   int map_cursor = -1;  // order cursor; -1 = follow playback
   bool map_expand = false;
 
+  // Instruments (#58). Mode and scroll are per song (reset on a new song); hide_empty
+  // is the remembered option ("instruments.hide_empty").
+  int inst_mode = 0;  // 0 automatic, 1 full cards, 2 compact rows
+  int inst_scroll = 0;
+  bool inst_hide_empty = false;
+
   // Mouse
   HitId hover;
   DragState drag;

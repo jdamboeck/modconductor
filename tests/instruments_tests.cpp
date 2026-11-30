@@ -1,10 +1,17 @@
 // instruments_tests: the Instruments panel (plan 4.1). Needs no song.
 
+#include <algorithm>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <vector>
 
+#include <unistd.h>
+
+#include "core/settings.hpp"
 #include "support/check.hpp"
+#include "ui/frame.hpp"
+#include "ui/input.hpp"
 #include "ui/frame_model.hpp"
 #include "ui/live_tracker.hpp"
 #include "ui/panels/instruments.hpp"
@@ -278,6 +285,334 @@ void testPanel() {
   CHECK_EQ(rowText(g, 20, 2, 4), std::string("loop"));
 }
 
+// --- #58: mode toggle, scrolling, hidden slots ------------------------------------------
+
+// n slots; slots in `bare` have no art; slots in `named` carry text.
+struct Mixed {
+  SongInfo song;
+  InstrumentArt art;
+  Mixed(int n, std::vector<int> bare, std::vector<int> named) {
+    song.nins = n;
+    song.inst_names.assign(static_cast<std::size_t>(n), std::string());
+    song.inst.assign(static_cast<std::size_t>(n), {});
+    for (int i = 0; i < n; ++i) {
+      const bool b = std::find(bare.begin(), bare.end(), i + 1) != bare.end();
+      art.inst.push_back(b ? InstrumentArt::Entry{} : makeEntry(true, 100, 8));
+      if (std::find(named.begin(), named.end(), i + 1) != named.end())
+        song.inst_names[static_cast<std::size_t>(i)] = "Sleepless";
+    }
+  }
+  InstData data() const { return buildInstData(&song, &art); }
+};
+
+struct NoCmd final : Commands {
+  void togglePause() override {}
+  void seekOrder(int) override {}
+  void seekSeconds(double) override {}
+  void setVolume(float) override {}
+  void toggleLoop() override {}
+  void play(TrackId) override {}
+  void toggleFav(TrackId) override {}
+  void remove(TrackId) override {}
+  void undo() override {}
+  void setMute(int, bool) override {}
+  void solo(const std::vector<int>&) override {}
+  void setFilter(std::string_view) override {}
+  void setTab(PlaylistTab) override {}
+  void quit() override {}
+};
+
+bool hasNumber(const CellGrid& g, int x, int rows, const char* n) {
+  for (int y = 1; y < rows; ++y)
+    if (rowText(g, x, y, 2) == n) return true;
+  return false;
+}
+
+void testPureHelpers() {
+  // Botkyrka-like: 11 slots, 9 with art, box h = 30: auto needs 3 + 27 + 2 = 32.
+  Mixed b(11, {6, 7}, {});
+  const InstData d = b.data();
+  CHECK_EQ(d.with_art, 9);
+  CHECK(!instAutoFull(d, 30, false));
+  CHECK(instAutoFull(d, 32, false));
+  InstOpts o;
+  CHECK(!instEffectiveFull(d, 30, o));
+  CHECK_EQ(instToggledMode(d, 30, o), kInstModeFull);
+  o.mode = kInstModeFull;
+  CHECK(instEffectiveFull(d, 30, o));
+  CHECK_EQ(instToggledMode(d, 30, o), kInstModeAuto);  // back to automatic
+  CHECK_EQ(instToggledMode(d, 40, InstOpts{}), kInstModeCompact);
+  CHECK_EQ(instContentLines(d, true, false), 29);
+  CHECK_EQ(instContentLines(d, false, false), 11);
+  CHECK_EQ(instMaxScroll(29, 28), 1);
+  CHECK_EQ(instMaxScroll(11, 28), 0);
+  CHECK_EQ(instScrollStep(true), 3);
+  CHECK_EQ(instScrollStep(false), 1);
+  CHECK_EQ(instClampScroll(9, 29, 28), 1);
+  CHECK_EQ(instClampScroll(-4, 29, 28), 0);
+  CHECK(!instScrollbar(28, 28, 0).shown);
+  const InstBar bar = instScrollbar(60, 20, 0);
+  CHECK(bar.shown && bar.track_h == 18 && bar.ty == 0 && bar.th >= 1 && bar.th < 18);
+  const InstBar end = instScrollbar(60, 20, 40);
+  CHECK_EQ(end.ty + end.th, 18);  // thumb at the bottom of the track
+  CHECK(!instScrollbar(60, 2, 0).shown);
+}
+
+void testForcedFullScrollbar() {
+  Mixed b(11, {6, 7}, {});
+  const InstData d = b.data();
+  const Rect r{0, 0, 60, 30};
+  CellGrid g;
+  // Default: compact, no scrollbar, the label says compact.
+  drawAt(g, r, d);
+  CHECK_EQ(g.get(58, 1).ch, U' ');
+  CHECK(rowText(g, 48, 0, 10).find("compact") != std::string::npos);
+  // Forced full: 29 lines in 28 rows, scrollbar in the rightmost inner column.
+  InstOpts o;
+  o.mode = kInstModeFull;
+  g.resize(r.w + 2, r.h + 2);
+  g.clear();
+  drawInstruments(g, r, d, InstLive{}, o);
+  CHECK(rowText(g, 44, 0, 14).find("11 · 8-bit") != std::string::npos);
+  CHECK_EQ(g.get(58, 1).ch, U'▲');
+  CHECK_EQ(g.get(58, 28).ch, U'▼');
+  CHECK_EQ(g.get(58, 2).ch, U'█');
+  CHECK_EQ(g.get(59, 5).ch, U'│');  // the border, untouched
+  CHECK_EQ(g.get(0, 29).ch, U'└');
+  CHECK_EQ(rowText(g, 2, 28, 4).find("wave"), std::string::npos);  // no footer
+  CHECK_EQ(rowText(g, 2, 1, 2), std::string("01"));
+  // Wheel to the end: clamped, nothing drawn on or past the border.
+  o.scroll = 99;
+  g.clear();
+  drawInstruments(g, r, d, InstLive{}, o);
+  CHECK_EQ(g.get(58, 1).ch, U'▲');
+  CHECK_EQ(g.get(58, 27).ch, U'█');
+  CHECK_EQ(g.get(0, 29).ch, U'└');
+  CHECK_EQ(g.get(59, 29).ch, U'┘');
+  for (int x = 0; x < r.w + 2; ++x) CHECK_EQ(g.get(x, 30).ch, U' ');
+  CHECK_EQ(g.get(60, 10).ch, U' ');
+  // Compact overflow: 11 rows in a 6-row box.
+  g.resize(42, 10);
+  g.clear();
+  drawInstruments(g, {0, 0, 40, 8}, d, InstLive{}, InstOpts{});
+  CHECK_EQ(g.get(38, 1).ch, U'▲');
+  CHECK_EQ(g.get(38, 6).ch, U'▼');
+  // Compact that fits: no bar.
+  g.resize(42, 20);
+  g.clear();
+  drawInstruments(g, {0, 0, 40, 16}, d, InstLive{}, InstOpts{});
+  CHECK_EQ(g.get(38, 1).ch, U' ');
+}
+
+void testNoScrollByItself() {
+  Mixed b(11, {6, 7}, {});
+  const InstData d = b.data();
+  CellGrid g1, g2;
+  g1.resize(42, 10);
+  g2.resize(42, 10);
+  std::vector<float> lev(11, 0.9f), fl(11, 1.0f);
+  drawInstruments(g1, {0, 0, 40, 8}, d, InstLive{}, InstOpts{});
+  drawInstruments(g2, {0, 0, 40, 8}, d, InstLive{lev, fl}, InstOpts{});
+  CHECK_EQ(rowText(g1, 2, 1, 2), std::string("01"));  // live levels never move the list
+  CHECK_EQ(rowText(g2, 2, 1, 2), std::string("01"));
+}
+
+void testHideEmpty() {
+  // Morninsky-like: 16 slots, 11 with art, 4 empty unnamed, 1 named without art.
+  Mixed b(16, {3, 5, 9, 12, 14}, {14});
+  const InstData d = b.data();
+  CHECK_EQ(d.with_art, 11);
+  CHECK_EQ(instVisibleCount(d, false), 16);
+  CHECK_EQ(instVisibleCount(d, true), 12);
+  CHECK(!instHidden(d.rows[13], true));  // named, no art
+  CHECK(instHidden(d.rows[2], true));
+  CHECK(!instHidden(d.rows[2], false));
+  CHECK_EQ(instContentLines(d, true, true), 34);
+  CHECK_EQ(instContentLines(d, true, false), 38);
+  CHECK(!instAutoFull(d, 40, false));  // needs 41
+  CHECK(instAutoFull(d, 37, true));    // 3 + 34
+  CHECK_EQ(instLabel(d, true, true), std::string("12 · 8-bit"));
+  CHECK_EQ(instLabel(d, true, false), std::string("16 · 8-bit"));
+  CellGrid g;
+  InstOpts o;
+  o.hide_empty = true;
+  g.resize(42, 24);
+  g.clear();
+  drawInstruments(g, {0, 0, 40, 22}, d, InstLive{}, o);  // compact, 12 rows
+  CHECK_EQ(rowText(g, 2, 2, 2), std::string("02"));
+  CHECK_EQ(rowText(g, 2, 3, 2), std::string("04"));  // 03 hidden: 02 is followed by 04
+  CHECK(!hasNumber(g, 2, 20, "03"));
+  CHECK(!hasNumber(g, 2, 20, "05"));
+  CHECK(hasNumber(g, 2, 20, "0E"));  // named without art stays
+  // The default shows every slot.
+  g.clear();
+  drawInstruments(g, {0, 0, 40, 22}, d, InstLive{}, InstOpts{});
+  CHECK_EQ(rowText(g, 2, 3, 2), std::string("03"));
+  CHECK(hasNumber(g, 2, 20, "05"));
+  // Hidden rows also leave full mode (tall box, hide on: auto full).
+  g.resize(60, 40);
+  g.clear();
+  drawInstruments(g, {0, 0, 60, 38}, d, InstLive{}, o);
+  CHECK(!hasNumber(g, 2, 37, "03"));
+  CHECK(rowText(g, 44, 0, 14).find("12 · 8-bit") != std::string::npos);
+}
+
+void testLabelAndPanelActions() {
+  Mixed b(11, {6, 7}, {});
+  FrameModel m;
+  m.song = std::make_shared<SongInfo>(b.song);
+  m.art = std::make_shared<InstrumentArt>(b.art);
+  m.snap.song_generation = 1;
+  InstrumentsPanel p;
+  const Rect r{0, 0, 60, 30};
+  CHECK(instLabelHit(r, "compact", 57, 0));  // right-aligned at w - 3, spaces included
+  CHECK(instLabelHit(r, "compact", 49, 0));
+  CHECK(!instLabelHit(r, "compact", 48, 0));
+  CHECK(!instLabelHit(r, "compact", 58, 0));
+  CHECK(!instLabelHit(r, "compact", 55, 1));
+  MouseEvent click;
+  click.x = 53;
+  click.y = 0;
+  const Action a = p.hitTest(r, click, m);
+  CHECK(a.kind == Action::Kind::Panel && a.code == InstrumentsPanel::kToggleMode);
+  click.x = 20;
+  CHECK(p.hitTest(r, click, m).none());
+  click.x = 53;
+  click.button = MouseEvent::Button::Right;
+  CHECK(p.hitTest(r, click, m).none());
+  // Compact and fitting: the wheel does nothing.
+  MouseEvent wheel;
+  wheel.kind = MouseEvent::Kind::WheelDown;
+  wheel.x = 10;
+  wheel.y = 10;
+  CHECK(p.hitTest(r, wheel, m).none());
+  NoCmd cmd;
+  p.apply(a, r, m, m.ui, cmd);
+  CHECK_EQ(m.ui.inst_mode, kInstModeFull);
+  // The label now reads "11 · 8-bit" (10 columns): a click on it still toggles.
+  click.button = MouseEvent::Button::Left;
+  click.x = 55;
+  CHECK(!p.hitTest(r, click, m).none());
+  click.x = 53;
+  const Action w = p.hitTest(r, wheel, m);
+  CHECK(w.kind == Action::Kind::Panel && w.code == InstrumentsPanel::kScroll && w.a == 1);
+  p.apply(w, r, m, m.ui, cmd);
+  CHECK_EQ(m.ui.inst_scroll, 1);  // max scroll is 29 - 28 = 1: clamped
+  p.apply(w, r, m, m.ui, cmd);
+  CHECK_EQ(m.ui.inst_scroll, 1);
+  wheel.kind = MouseEvent::Kind::WheelUp;
+  p.apply(p.hitTest(r, wheel, m), r, m, m.ui, cmd);
+  CHECK_EQ(m.ui.inst_scroll, 0);
+  click.button = MouseEvent::Button::Left;
+  p.apply(p.hitTest(r, click, m), r, m, m.ui, cmd);
+  CHECK_EQ(m.ui.inst_mode, kInstModeAuto);
+  // The key `i` through the panel.
+  CHECK(p.onKey(KeyEvent::character(U'i'), r, m, m.ui, cmd));
+  CHECK_EQ(m.ui.inst_mode, kInstModeFull);
+  CHECK(!p.onKey(KeyEvent::character(U'x'), r, m, m.ui, cmd));
+  // Larger overflow: one card (3 lines) per step, clamped to the content.
+  Mixed big(20, {}, {});
+  m.song = std::make_shared<SongInfo>(big.song);
+  m.art = std::make_shared<InstrumentArt>(big.art);
+  m.snap.song_generation = 2;
+  m.ui.inst_scroll = 0;
+  wheel.kind = MouseEvent::Kind::WheelDown;
+  p.apply(p.hitTest(r, wheel, m), r, m, m.ui, cmd);
+  CHECK_EQ(m.ui.inst_scroll, 3);
+  for (int i = 0; i < 40; ++i) p.apply(p.hitTest(r, wheel, m), r, m, m.ui, cmd);
+  CHECK_EQ(m.ui.inst_scroll, 60 - 28);
+  // Compact mode: one row per step.
+  m.ui.inst_mode = kInstModeCompact;
+  m.ui.inst_scroll = 0;
+  const Rect small{0, 0, 60, 10};
+  wheel.y = 5;
+  p.apply(p.hitTest(small, wheel, m), small, m, m.ui, cmd);
+  CHECK_EQ(m.ui.inst_scroll, 1);
+}
+
+void testDispatcherAndReset() {
+  Mixed b(11, {6, 7}, {});
+  FrameModel m;
+  auto song = std::make_shared<SongInfo>(b.song);
+  song->nch = 4;
+  m.song = song;
+  m.art = std::make_shared<InstrumentArt>(b.art);
+  m.snap.has_song = true;
+  m.snap.song_generation = 1;
+  m.layout = computeLayout(122, 52, 4);
+  FrameLayout L;
+  Panels panels;
+  CellGrid g;
+  g.resize(122, 52);
+  drawFrame(g, m, L, panels);
+  NoCmd cmd;
+  InputDispatcher in;
+  InputContext c{m, L, m.ui, cmd, panels};
+  const auto r = rectFor(m.layout, PanelId::Instruments);
+  CHECK(r.has_value());
+  const InstData d = buildInstData(m.song.get(), m.art.get());
+  const bool full0 = instEffectiveFull(d, r->h, {});
+  CHECK(in.key(KeyEvent::character(U'i'), c));
+  CHECK_EQ(m.ui.inst_mode, full0 ? kInstModeCompact : kInstModeFull);
+  CHECK(in.key(KeyEvent::character(U'i'), c));
+  CHECK_EQ(m.ui.inst_mode, kInstModeAuto);
+  // Neither key acts while the search field is editing.
+  m.ui.search_editing = true;
+  in.key(KeyEvent::character(U'i'), c);
+  in.key(KeyEvent::character(U'I'), c);
+  CHECK_EQ(m.ui.inst_mode, kInstModeAuto);
+  CHECK(!m.ui.inst_hide_empty);
+  m.ui.search_editing = false;
+  // I toggles hiding; default shown.
+  CHECK(in.key(KeyEvent::character(U'I'), c));
+  CHECK(m.ui.inst_hide_empty);
+  CHECK(in.key(KeyEvent::character(U'I'), c));
+  CHECK(!m.ui.inst_hide_empty);
+  // A click on the right label through the dispatcher.
+  const std::string lab = instLabel(d, full0, false);
+  MouseEvent e;
+  e.kind = MouseEvent::Kind::Press;
+  e.x = r->x + r->w - 3 - 1;  // inside the label: its last character
+  e.y = r->y;
+  CHECK(!lab.empty());
+  CHECK(in.mouse(e, TimePoint{} + std::chrono::seconds(1), c));
+  CHECK_EQ(m.ui.inst_mode, full0 ? kInstModeCompact : kInstModeFull);
+  // A new song resets mode and scroll but not the hide option.
+  m.ui.inst_scroll = 5;
+  m.ui.inst_hide_empty = true;
+  std::uint64_t seen = 1;
+  resetCursorOnNewSong(m.ui, 1, seen);
+  CHECK(m.ui.inst_mode != kInstModeAuto);
+  resetCursorOnNewSong(m.ui, 2, seen);
+  CHECK_EQ(m.ui.inst_mode, kInstModeAuto);
+  CHECK_EQ(m.ui.inst_scroll, 0);
+  CHECK(m.ui.inst_hide_empty);
+}
+
+void testHideEmptySetting() {
+  namespace fs = std::filesystem;
+  const fs::path dir = fs::temp_directory_path() / ("modconductor_inst_hide_" + std::to_string(::getpid()));
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  {
+    Settings s = Settings::load_from(dir);
+    CHECK(!s.get("instruments.hide_empty").has_value());  // missing = shown
+    s.set("instruments.hide_empty", "1");
+    CHECK(s.save());
+  }
+  {
+    Settings s = Settings::load_from(dir);
+    CHECK_EQ(s.get("instruments.hide_empty").value_or("0"), std::string("1"));
+    s.set("instruments.hide_empty", "0");
+    CHECK(s.save());
+  }
+  {
+    Settings s = Settings::load_from(dir);
+    CHECK_EQ(s.get("instruments.hide_empty").value_or("0"), std::string("0"));
+  }
+  fs::remove_all(dir);
+}
+
 }  // namespace
 
 int main() {
@@ -291,5 +626,12 @@ int main() {
   testEmptySong();
   testInstrumentNineColour();
   testPanel();
+  testPureHelpers();
+  testForcedFullScrollbar();
+  testNoScrollByItself();
+  testHideEmpty();
+  testLabelAndPanelActions();
+  testDispatcherAndReset();
+  testHideEmptySetting();
   return check::report();
 }
