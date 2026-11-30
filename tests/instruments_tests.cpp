@@ -123,7 +123,7 @@ void testFullCardColumns() {
   // Second card: unnamed, one-shot, not used in faint.
   CHECK_EQ(rowText(g, 2, 4, 2), std::string("02"));
   CHECK_EQ(rowText(g, 5, 4, 9), std::string("(unnamed)"));
-  CHECK(g.get(5, 4).fg == mix(pal::dim, pal::faint, 0.5));
+  CHECK(g.get(5, 4).fg == mix(pal::dim, pal::faint, 0.65));
   CHECK_EQ(rowText(g, 20, 5, 6), std::string("1-shot"));
   CHECK_EQ(rowText(g, 14, 6, 8), std::string("not used"));
   CHECK(g.get(14, 6).fg == pal::faint);
@@ -375,7 +375,7 @@ void testNamedSampleLessRowLayout() {
   CHECK_EQ(rowText(g, 5, 5, 1).find("·"), std::string::npos);
   CHECK_EQ(rowText(g, 14, 5, 4), std::string("    "));
   CHECK_EQ(rowText(g, 32, 5, 6), std::string("░░░░░░"));
-  const Rgb unnamed = mix(pal::dim, pal::faint, 0.5);
+  const Rgb unnamed = mix(pal::dim, pal::faint, 0.65);
   CHECK(g.get(5, 5).fg == unnamed);
   CHECK(g.get(5, 4).fg == pal::fg);
   // Compact: the unnamed name keeps column 12 and the dots, in the darker colour.
