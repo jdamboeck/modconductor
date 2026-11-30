@@ -347,10 +347,10 @@ bool hasNumber(const CellGrid& g, int x, int rows, const char* n) {
   return false;
 }
 
-void testNamedSampleLessRowBlank() {
-  const std::string dots("······"), blank("      ");
+void testNamedSampleLessRowLayout() {
+  const std::string dots("······");
   CellGrid g;
-  // Compact (forced): named, unnamed and art-with-empty-wave rows all keep the dots.
+  // Compact (forced): named, unnamed and art-with-empty-wave rows all keep the dots and columns.
   InstOpts compact;
   compact.mode = kInstModeCompact;
   Mixed m(3, {1, 2}, {1});
@@ -359,15 +359,32 @@ void testNamedSampleLessRowBlank() {
   drawInstruments(g, {0, 0, 40, 10}, m.data(), {}, compact);
   CHECK_EQ(rowText(g, 5, 1, 6), dots);
   CHECK_EQ(rowText(g, 5, 2, 6), dots);
-  // Full mode, 1-line fallback rows beside a card: named blank, unnamed keeps dots.
+  CHECK(rowText(g, 12, 1, 9) == std::string("Sleepless"));
+  // Full mode: a named sample-less row is line 1 of a card (name at x+5, no wave column);
+  // an unnamed one keeps the dots and compact columns.
   InstOpts full;
   full.mode = kInstModeFull;
   Mixed f(3, {2, 3}, {2});
   g.clear();
   drawInstruments(g, {0, 0, 40, 12}, f.data(), {}, full);
-  CHECK_EQ(rowText(g, 5, 4, 6), blank);
-  CHECK(rowText(g, 12, 4, 9) == std::string("Sleepless"));
+  CHECK_EQ(rowText(g, 2, 4, 2), std::string("02"));
+  CHECK(rowText(g, 5, 4, 9) == std::string("Sleepless"));
+  CHECK_EQ(rowText(g, 14, 4, 4), std::string("    "));
+  CHECK_EQ(rowText(g, 32, 4, 6), std::string("░░░░░░"));  // card meter, mw = 6 at w 40
   CHECK_EQ(rowText(g, 5, 5, 6), dots);
+  CHECK_EQ(rowText(g, 2, 5, 2), std::string("03"));
+  // A long name shows the card name width (r.w - mw - 9 = 25), not the compact one (18).
+  Mixed l(2, {2}, {2});
+  l.song.inst_names[1] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+  g.clear();
+  drawInstruments(g, {0, 0, 40, 12}, l.data(), {}, full);
+  CHECK(rowText(g, 5, 4, 25) == std::string("ABCDEFGHIJKLMNOPQRSTUVWX…"));  // 25 cells, last is the ellipsis
+  CHECK_EQ(rowText(g, 30, 4, 2), std::string("  "));
+  CHECK_EQ(rowText(g, 32, 4, 6), std::string("░░░░░░"));
+  // Compact keeps the compact name width for the same row.
+  g.clear();
+  drawInstruments(g, {0, 0, 40, 12}, l.data(), {}, compact);
+  CHECK(rowText(g, 12, 2, 18) == std::string("ABCDEFGHIJKLMNOPQ…"));
   // Art row with an empty wave keeps the dots in the card.
   Fixture w(1);
   w.art.inst[0].wave.clear();
@@ -677,7 +694,7 @@ int main() {
   testEmptySong();
   testInstrumentNineColour();
   testPanel();
-  testNamedSampleLessRowBlank();
+  testNamedSampleLessRowLayout();
   testPureHelpers();
   testForcedFullScrollbar();
   testNoScrollByItself();
