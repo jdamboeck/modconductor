@@ -36,6 +36,11 @@ float at(std::span<const float> v, int n) {
   return n >= 1 && static_cast<std::size_t>(n) <= v.size() ? v[static_cast<std::size_t>(n - 1)] : 0.0f;
 }
 
+// "(unnamed)" stands back from real names: halfway between dim and faint.
+constexpr Rgb kUnnamedCol = mix(pal::dim, pal::faint, 0.5);
+
+constexpr Rgb nameColor(const InstRow& I) { return I.unnamed ? kUnnamedCol : pal::fg; }
+
 void drawNumber(CellGrid& g, int x, int y, int n, Rgb col, float lev) {
   const bool on = lev > 0.02f;
   g.text(x, y, hex2(n), on ? pal::bg : col, on ? OptRgb(fade(col, lev)) : OptRgb());
@@ -60,7 +65,7 @@ void drawCompactRow(CellGrid& g, const Rect& r, const InstRow& I, int y, float l
   const int R = r.x + r.w - 3;
   drawNumber(g, r.x + 2, y, I.n, col, lev);
   drawWave(g, r.x + 5, y, I, I.wave6, 6, col);
-  g.text(r.x + 12, y, I.name, I.unnamed ? pal::dim : pal::fg, {}, r.w - 22);
+  g.text(r.x + 12, y, I.name, nameColor(I), {}, r.w - 22);
   drawMeter(g, R, y, 6, col, lev);
 }
 
@@ -205,14 +210,9 @@ void drawInstruments(CellGrid& g, const Rect& r, const InstData& d, const InstLi
       const Rgb col = insColor(I.n);
       const float lev = at(live.level, I.n), fl = at(live.flash, I.n);
       if (fl > 0.05f) g.bgfill(r.x + 1, y, r.w - (bar.shown ? 3 : 2), 1, mix(pal::bg, col, static_cast<double>(fl) * 0.22));
-      if (!I.art && I.unnamed) {
-        drawCompactRow(g, r, I, y, lev);
-        y += 1;
-        continue;
-      }
-      // Line 1 of a card; a named sample-less row stops here.
+      // Line 1 of a card; a sample-less row (named or not) stops here.
       drawNumber(g, r.x + 2, y, I.n, col, lev);
-      g.text(r.x + 5, y, I.name, I.unnamed ? pal::dim : pal::fg, {}, r.w - mw - 9);
+      g.text(r.x + 5, y, I.name, nameColor(I), {}, r.w - mw - 9);
       drawMeter(g, R, y, mw, col, lev);
       if (!I.art) {
         y += 1;
