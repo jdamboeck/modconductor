@@ -2,8 +2,11 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <string>
 #include <vector>
+
+#include <xmp.h>
 
 #include "core/xmp_art.hpp"
 #include "support/check.hpp"
@@ -122,6 +125,66 @@ std::vector<std::byte> make_xm(const std::vector<XmInst>& insts) {
   return out;
 }
 
+
+// XM with three instruments; the middle one is empty with a 4-byte header (only the size field),
+// as written by some size-optimised trackers. 8-bit samples named "first" and "third".
+std::vector<std::uint8_t> make_short_header_xm() {
+  std::vector<std::uint8_t> b;
+  put_str(b, "Extended Module: ", 17);
+  put_str(b, "short", 20);
+  b.push_back(0x1A);
+  put_str(b, "test", 20);
+  put16(b, 0x0104);
+  put32(b, 276);
+  put16(b, 1);
+  put16(b, 0);
+  put16(b, 2);
+  put16(b, 1);
+  put16(b, 3);
+  put16(b, 1);
+  put16(b, 6);
+  put16(b, 125);
+  b.push_back(0);
+  pad(b, 255);
+  put32(b, 9);
+  b.push_back(0);
+  put16(b, 64);
+  put16(b, 0);
+  auto full = [&](const char* sname, std::vector<std::int8_t> data) {
+    put32(b, 263);
+    put_str(b, "", 22);  // unnamed instrument
+    b.push_back(0);
+    put16(b, 1);
+    put32(b, 40);
+    pad(b, 263 - 33);  // rest of the instrument header (no envelopes)
+    put32(b, static_cast<unsigned>(data.size()));
+    put32(b, 0);
+    put32(b, 0);
+    b.push_back(64);
+    b.push_back(0);
+    b.push_back(0);  // 8-bit, no loop
+    b.push_back(128);
+    b.push_back(0);
+    b.push_back(0);
+    put_str(b, sname, 22);
+    std::int8_t prev = 0;
+    for (std::int8_t v : data) {
+      b.push_back(static_cast<std::uint8_t>(static_cast<std::int8_t>(v - prev)));
+      prev = v;
+    }
+  };
+  full("first", {0, 32, 64, 32, 0, -32, -64, -32});
+  put32(b, 4);  // short instrument header: just the size field
+  full("third", {10, 20, 30, 40, 30, 20, 10, 0});
+  return b;
+}
+
+std::vector<std::byte> to_bytes(const std::vector<std::uint8_t>& b) {
+  std::vector<std::byte> out(b.size());
+  for (std::size_t i = 0; i < b.size(); ++i) out[i] = static_cast<std::byte>(b[i]);
+  return out;
+}
+
 InstrumentArt::Entry entry(bool loop, std::vector<float> wave) {
   InstrumentArt::Entry e;
   e.has_art = true;
@@ -221,6 +284,69 @@ int main() {
     CHECK_EQ(total_bytes(*art), std::size_t{8});
     CHECK(!art->inst[1].has_art);  // zero-length sample: compact row
     CHECK(!art->inst[2].has_art);
+  }
+
+  // XM with an instrument header shorter than 29 bytes: repaired in memory.
+  {
+    const auto raw = to_bytes(make_short_header_xm());
+    {
+      xmp_context ctx = xmp_create_context();
+      const int rc = xmp_load_module_from_memory(ctx, raw.data(), static_cast<long>(raw.size()));
+      CHECK(rc != 0);  // proves the case is real for the installed libxmp (4.7.x rejects it)
+      if (rc == 0) xmp_release_module(ctx);
+      xmp_free_context(ctx);
+    }
+    auto art = extract_instrument_art(raw);
+    REQUIRE(art->inst.size() == 3);
+    CHECK(art->inst[0].has_art);
+    CHECK_EQ(art->inst[0].sample_name, std::string("first"));
+    CHECK_EQ(art->inst[0].frames, 8);
+    CHECK(!art->inst[1].has_art);
+    CHECK(art->inst[2].has_art);
+    CHECK_EQ(art->inst[2].sample_name, std::string("third"));
+    CHECK_EQ(art->inst[2].frames, 8);
+    CHECK_EQ(art->inst[2].bits, 8);
+
+    // The repair helper itself: normalised copy is 25 bytes longer and keeps everything else.
+    auto fixed = normaliseXmInstrumentHeaders(raw);
+    REQUIRE(fixed.has_value());
+    CHECK_EQ(fixed->size(), raw.size() + 25);
+
+    // Malformed inputs: every truncation point returns empty art and does not crash.
+    for (std::size_t n = 0; n < raw.size(); n += 7) {
+      std::vector<std::byte> cut(raw.begin(), raw.begin() + static_cast<std::ptrdiff_t>(n));
+      auto a = extract_instrument_art(cut);
+      CHECK(a != nullptr);
+      CHECK(!normaliseXmInstrumentHeaders(cut).has_value() || n >= raw.size());
+    }
+    // Truncated inside the pattern, instrument header and sample data specifically.
+    const std::size_t pat = 60 + 276 + 3, inst1_hdr = 60 + 276 + 9 + 20,
+                      last_data = raw.size() - 2;
+    for (std::size_t n : {pat, inst1_hdr, last_data}) {
+      std::vector<std::byte> cut(raw.begin(), raw.begin() + static_cast<std::ptrdiff_t>(n));
+      CHECK(!normaliseXmInstrumentHeaders(cut).has_value());
+      // libxmp itself may accept some truncations on its own; we only require a safe result.
+      CHECK(extract_instrument_art(cut) != nullptr);
+    }
+    // Header size 0 and absurd sizes.
+    auto bad = raw;
+    for (std::size_t off : {std::size_t{60 + 276 + 9}, std::size_t{60 + 276 + 9 + 263 + 40 + 8}}) {
+      for (unsigned v : {0u, 0xFFFFFFFFu, 0x7FFFFFF0u}) {
+        bad = raw;
+        for (int k = 0; k < 4; ++k) bad[off + static_cast<std::size_t>(k)] = static_cast<std::byte>((v >> (8 * k)) & 0xFF);
+        CHECK(extract_instrument_art(bad) != nullptr);
+        CHECK(!normaliseXmInstrumentHeaders(bad).has_value());
+      }
+    }
+    // Too many instruments / patterns declared.
+    bad = raw;
+    bad[72] = std::byte{0};
+    bad[73] = std::byte{2};  // 512 instruments
+    CHECK(!normaliseXmInstrumentHeaders(bad).has_value());
+    bad = raw;
+    bad[70] = std::byte{0};
+    bad[71] = std::byte{2};  // 512 patterns
+    CHECK(!normaliseXmInstrumentHeaders(bad).has_value());
   }
 
   // Garbage and empty input.
