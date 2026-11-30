@@ -347,7 +347,7 @@ bool hasNumber(const CellGrid& g, int x, int rows, const char* n) {
   return false;
 }
 
-void testNamedSampleLessRowBlank() {
+void testNamedSampleLessRowLayout() {
   const std::string dots("······");
   CellGrid g;
   // Compact (forced): named, unnamed and art-with-empty-wave rows all keep the dots and columns.
@@ -694,7 +694,7 @@ int main() {
   testEmptySong();
   testInstrumentNineColour();
   testPanel();
-  testNamedSampleLessRowBlank();
+  testNamedSampleLessRowLayout();
   testPureHelpers();
   testForcedFullScrollbar();
   testNoScrollByItself();
