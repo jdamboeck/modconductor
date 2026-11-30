@@ -208,9 +208,12 @@ void testFallbacks() {
   CellGrid g;
   drawAt(g, {0, 0, 40, 30}, f.data());
   CHECK(rowText(g, 0, 0, 40).find("compact") != std::string::npos);
-  CHECK_EQ(rowText(g, 5, 1, 6), std::string("······"));
-  CHECK(g.get(5, 1).fg == pal::faint);
+  // Named row without sample data: blank cells before the name; unnamed row keeps the dots.
+  CHECK_EQ(rowText(g, 5, 1, 6), std::string("      "));
+  CHECK_EQ(rowText(g, 12, 1, 9), std::string("dubmood.F"));
   CHECK_EQ(rowText(g, 2, 2, 2), std::string("02"));
+  CHECK_EQ(rowText(g, 5, 2, 6), std::string("······"));
+  CHECK(g.get(5, 2).fg == pal::faint);
 
   // Art for the first instrument only: card + one-line row; the height test counts 3 + 1.
   Fixture h(2);
@@ -237,6 +240,21 @@ void testFallbacks() {
   drawAt(g, {0, 0, 40, 6}, w.data());
   CHECK_EQ(rowText(g, 5, 2, 14), std::string("··············"));
   CHECK(g.get(5, 2).fg == pal::faint);
+}
+
+void testNoArtForcedFullStaysCompact() {
+  Fixture f(3, false);
+  const InstData d = f.data();
+  InstOpts o;
+  o.mode = kInstModeFull;
+  CHECK(!instEffectiveFull(d, 40, o));
+  CHECK_EQ(instToggledMode(d, 40, InstOpts{}), kInstModeAuto);
+  CellGrid g(42, 12);
+  drawInstruments(g, {0, 0, 40, 10}, d, {}, o);
+  const std::string top = rowText(g, 0, 0, 40);
+  CHECK(top.find("compact") != std::string::npos);
+  CHECK(top.find("8-bit") == std::string::npos);
+  for (int y = 1; y < 9; ++y) CHECK(rowText(g, 0, y, 40).find("wave") == std::string::npos);
 }
 
 void testEmptySong() {
@@ -326,6 +344,24 @@ bool hasNumber(const CellGrid& g, int x, int rows, const char* n) {
   for (int y = 1; y < rows; ++y)
     if (rowText(g, x, y, 2) == n) return true;
   return false;
+}
+
+void testNamedSampleLessRowBlank() {
+  // Compact mode: named row blank, unnamed row keeps dots, art row with empty wave keeps dots.
+  Mixed m(3, {1, 2}, {1});
+  CellGrid g;
+  drawAt(g, {0, 0, 40, 10}, m.data());
+  CHECK_EQ(rowText(g, 5, 1, 6), std::string("      "));
+  CHECK(rowText(g, 12, 1, 9) != std::string("(unnamed)"));
+  CHECK_EQ(rowText(g, 5, 2, 6), std::string("······"));
+  // Full mode 1-line fallback row beside a card.
+  Mixed f(2, {2}, {2});
+  drawAt(g, {0, 0, 40, 9}, f.data());
+  CHECK_EQ(rowText(g, 5, 4, 6), std::string("      "));
+  Fixture w(1);
+  w.art.inst[0].wave.clear();
+  drawAt(g, {0, 0, 40, 10}, w.data());
+  CHECK_EQ(rowText(g, 5, 2, 14), std::string("··············"));
 }
 
 void testPureHelpers() {
@@ -626,9 +662,11 @@ int main() {
   testMeterNumberFlash();
   testBitsLabel();
   testFallbacks();
+  testNoArtForcedFullStaysCompact();
   testEmptySong();
   testInstrumentNineColour();
   testPanel();
+  testNamedSampleLessRowBlank();
   testPureHelpers();
   testForcedFullScrollbar();
   testNoScrollByItself();

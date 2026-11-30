@@ -50,7 +50,7 @@ void drawMeter(CellGrid& g, int right, int y, int mw, Rgb col, float lev) {
 void drawWave(CellGrid& g, int x, int y, const InstRow& I, const std::string& glyphs, int n, Rgb col) {
   if (I.art && !I.wave_empty) {
     g.text(x, y, glyphs, mix(pal::bg, col, 0.8));
-  } else {
+  } else if (I.art || I.unnamed) {  // a named row without sample data stays blank
     for (int k = 0; k < n; ++k) g.set(x + k, y, U'·', pal::faint);
   }
 }
@@ -120,6 +120,7 @@ bool instAutoFull(const InstData& d, int h, bool hide_empty) {
 }
 
 bool instEffectiveFull(const InstData& d, int h, const InstOpts& o) {
+  if (d.with_art == 0) return false;  // no cards to draw: always compact
   if (o.mode == kInstModeFull) return true;
   if (o.mode == kInstModeCompact) return false;
   return instAutoFull(d, h, o.hide_empty);
@@ -131,6 +132,7 @@ int instContentLines(const InstData& d, bool full, bool hide_empty) {
 }
 
 int instToggledMode(const InstData& d, int h, const InstOpts& o) {
+  if (d.with_art == 0) return kInstModeAuto;  // the toggle has no effect without art
   const bool want_full = !instEffectiveFull(d, h, o);
   if (want_full == instAutoFull(d, h, o.hide_empty)) return kInstModeAuto;
   return want_full ? kInstModeFull : kInstModeCompact;
