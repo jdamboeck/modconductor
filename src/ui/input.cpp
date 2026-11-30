@@ -96,6 +96,8 @@ void resetCursorOnNewSong(UiState& ui, std::uint64_t generation, std::uint64_t& 
   if (generation == seen) return;
   seen = generation;
   ui.map_cursor = -1;
+  ui.inst_mode = 0;
+  ui.inst_scroll = 0;
 }
 
 void enforceFocus(UiState& ui, const Layout& L) {
@@ -209,6 +211,8 @@ bool InputDispatcher::key(const KeyEvent& e, InputContext& c) {
           c.ui.search_editing = true;
           c.ui.search.set(c.ui.search_query);
           return true;
+        case U'i': panelKey(PanelId::Instruments, e, c); return true;
+        case U'I': c.ui.inst_hide_empty = !c.ui.inst_hide_empty; return true;
         case U'+': c.cmd.setVolume(std::clamp(c.m.volume + kVolumeStep, 0.0f, 1.0f)); return true;
         case U'-': c.cmd.setVolume(std::clamp(c.m.volume - kVolumeStep, 0.0f, 1.0f)); return true;
         case U'<': c.cmd.seekSeconds(-kSeekStepS); return true;

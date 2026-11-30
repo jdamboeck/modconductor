@@ -36,7 +36,7 @@ void enforceFocus(UiState& ui, const Layout& L);
 void setFocus(UiState& ui, Focus f);
 
 // Call once per frame with the snapshot's song generation: a new song resets
-// the song map's order cursor. `seen` is the caller's last generation.
+// the song map's order cursor and the Instruments mode override and scroll. `seen` is the caller's last generation.
 void resetCursorOnNewSong(UiState& ui, std::uint64_t generation, std::uint64_t& seen);
 
 struct InputContext {
