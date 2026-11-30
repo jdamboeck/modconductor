@@ -74,8 +74,12 @@ int main() {
   CHECK(pulse::hasDrumRow(12));
   CHECK(!pulse::hasDrumRow(11));
   CHECK_EQ(pulse::drumsThatFit(40, 4), 4);
+  CHECK_EQ(pulse::drumsThatFit(40, 5), 5);
+  CHECK_EQ(pulse::drumsThatFit(39, 5), 4);
+  CHECK_EQ(pulse::drumsThatFit(16, 4), 2);
   CHECK_EQ(pulse::drumsThatFit(20, 4), 2);
-  CHECK_EQ(pulse::drumsThatFit(8, 4), 0);
+  CHECK_EQ(pulse::drumsThatFit(8, 4), 1);
+  CHECK_EQ(pulse::drumsThatFit(7, 4), 0);
 
   // T0 4ch: (82,38,40,14).
   {

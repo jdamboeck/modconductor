@@ -42,7 +42,7 @@ bool hasDrumRow(int h) { return h >= 12; }
 
 int drumsThatFit(int w, int count) {
   // Drum i occupies columns x+i*8 .. x+i*8+4 with x = box.x+2; the last inner column is box.x+w-2.
-  const int avail = w - 4;  // columns from x to the last inner column, inclusive
+  const int avail = w - 3;  // columns from x to the last inner column, inclusive
   if (avail < kDrumWidth) return 0;
   return std::min(count, (avail - kDrumWidth) / kDrumStride + 1);
 }
@@ -79,7 +79,7 @@ void PulsePanel::draw(CellGrid& g, const Rect& r, const FrameModel& m) const {
   const int tick = m.live ? m.live->tick() : 0;
   g.text(x + 5, y + 7, pulse::tickBar(speed, tick, std::max(0, r.x + r.w - 2 - (x + 5) + 1)), pal::acc);
 
-  if (y + 9 < r.y + r.h - 1 && m.song) {
+  if (pulse::hasDrumRow(r.h) && m.song) {
     const std::vector<int>& drums = m.song->drums;
     const int n = pulse::drumsThatFit(r.w, static_cast<int>(drums.size()));
     for (int i = 0; i < n; ++i) {
