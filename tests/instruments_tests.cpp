@@ -208,8 +208,9 @@ void testFallbacks() {
   CellGrid g;
   drawAt(g, {0, 0, 40, 30}, f.data());
   CHECK(rowText(g, 0, 0, 40).find("compact") != std::string::npos);
-  // Named row without sample data: blank cells before the name; unnamed row keeps the dots.
-  CHECK_EQ(rowText(g, 5, 1, 6), std::string("      "));
+  // Compact rows keep the dots, named or not.
+  CHECK_EQ(rowText(g, 5, 1, 6), std::string("······"));
+  CHECK(g.get(5, 1).fg == pal::faint);
   CHECK_EQ(rowText(g, 12, 1, 9), std::string("dubmood.F"));
   CHECK_EQ(rowText(g, 2, 2, 2), std::string("02"));
   CHECK_EQ(rowText(g, 5, 2, 6), std::string("······"));
@@ -347,17 +348,27 @@ bool hasNumber(const CellGrid& g, int x, int rows, const char* n) {
 }
 
 void testNamedSampleLessRowBlank() {
-  // Compact mode: named row blank, unnamed row keeps dots, art row with empty wave keeps dots.
-  Mixed m(3, {1, 2}, {1});
+  const std::string dots("······"), blank("      ");
   CellGrid g;
-  drawAt(g, {0, 0, 40, 10}, m.data());
-  CHECK_EQ(rowText(g, 5, 1, 6), std::string("      "));
-  CHECK(rowText(g, 12, 1, 9) != std::string("(unnamed)"));
-  CHECK_EQ(rowText(g, 5, 2, 6), std::string("······"));
-  // Full mode 1-line fallback row beside a card.
-  Mixed f(2, {2}, {2});
-  drawAt(g, {0, 0, 40, 9}, f.data());
-  CHECK_EQ(rowText(g, 5, 4, 6), std::string("      "));
+  // Compact (forced): named, unnamed and art-with-empty-wave rows all keep the dots.
+  InstOpts compact;
+  compact.mode = kInstModeCompact;
+  Mixed m(3, {1, 2}, {1});
+  g.resize(44, 14);
+  g.clear();
+  drawInstruments(g, {0, 0, 40, 10}, m.data(), {}, compact);
+  CHECK_EQ(rowText(g, 5, 1, 6), dots);
+  CHECK_EQ(rowText(g, 5, 2, 6), dots);
+  // Full mode, 1-line fallback rows beside a card: named blank, unnamed keeps dots.
+  InstOpts full;
+  full.mode = kInstModeFull;
+  Mixed f(3, {2, 3}, {2});
+  g.clear();
+  drawInstruments(g, {0, 0, 40, 12}, f.data(), {}, full);
+  CHECK_EQ(rowText(g, 5, 4, 6), blank);
+  CHECK(rowText(g, 12, 4, 9) == std::string("Sleepless"));
+  CHECK_EQ(rowText(g, 5, 5, 6), dots);
+  // Art row with an empty wave keeps the dots in the card.
   Fixture w(1);
   w.art.inst[0].wave.clear();
   drawAt(g, {0, 0, 40, 10}, w.data());

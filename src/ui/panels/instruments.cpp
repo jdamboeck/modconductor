@@ -47,19 +47,20 @@ void drawMeter(CellGrid& g, int right, int y, int mw, Rgb col, float lev) {
     g.set(right - mw + 1 + k, y, k < m ? U'█' : U'░', k < m ? col : pal::line);
 }
 
-void drawWave(CellGrid& g, int x, int y, const InstRow& I, const std::string& glyphs, int n, Rgb col) {
+void drawWave(CellGrid& g, int x, int y, const InstRow& I, const std::string& glyphs, int n, Rgb col,
+              bool blank_named = false) {
   if (I.art && !I.wave_empty) {
     g.text(x, y, glyphs, mix(pal::bg, col, 0.8));
-  } else if (I.art || I.unnamed) {  // a named row without sample data stays blank
+  } else if (!(blank_named && !I.art && !I.unnamed)) {  // card mode: named sample-less row stays blank
     for (int k = 0; k < n; ++k) g.set(x + k, y, U'·', pal::faint);
   }
 }
 
-void drawCompactRow(CellGrid& g, const Rect& r, const InstRow& I, int y, float lev) {
+void drawCompactRow(CellGrid& g, const Rect& r, const InstRow& I, int y, float lev, bool in_cards = false) {
   const Rgb col = insColor(I.n);
   const int R = r.x + r.w - 3;
   drawNumber(g, r.x + 2, y, I.n, col, lev);
-  drawWave(g, r.x + 5, y, I, I.wave6, 6, col);
+  drawWave(g, r.x + 5, y, I, I.wave6, 6, col, in_cards);
   g.text(r.x + 12, y, I.name, I.unnamed ? pal::dim : pal::fg, {}, r.w - 22);
   drawMeter(g, R, y, 6, col, lev);
 }
@@ -206,7 +207,7 @@ void drawInstruments(CellGrid& g, const Rect& r, const InstData& d, const InstLi
       const float lev = at(live.level, I.n), fl = at(live.flash, I.n);
       if (fl > 0.05f) g.bgfill(r.x + 1, y, r.w - (bar.shown ? 3 : 2), 1, mix(pal::bg, col, static_cast<double>(fl) * 0.22));
       if (!I.art) {
-        drawCompactRow(g, r, I, y, lev);
+        drawCompactRow(g, r, I, y, lev, true);
         y += 1;
         continue;
       }
