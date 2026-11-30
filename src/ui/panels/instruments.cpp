@@ -71,7 +71,6 @@ InstData buildInstData(const SongInfo* song, const InstrumentArt* art) {
     const InstrumentArt::Entry* e =
         art && i < art->inst.size() && art->inst[i].has_art ? &art->inst[i] : nullptr;
     std::string name = trimmed(song->inst_names[i]);
-    if (name.empty() && e) name = trimmed(e->sample_name);
     I.unnamed = name.empty();
     I.name = I.unnamed ? "(unnamed)" : std::move(name);
     const InstStats* st = i < song->inst.size() ? &song->inst[i] : nullptr;
