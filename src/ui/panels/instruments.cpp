@@ -47,20 +47,19 @@ void drawMeter(CellGrid& g, int right, int y, int mw, Rgb col, float lev) {
     g.set(right - mw + 1 + k, y, k < m ? U'█' : U'░', k < m ? col : pal::line);
 }
 
-void drawWave(CellGrid& g, int x, int y, const InstRow& I, const std::string& glyphs, int n, Rgb col,
-              bool blank_named = false) {
+void drawWave(CellGrid& g, int x, int y, const InstRow& I, const std::string& glyphs, int n, Rgb col) {
   if (I.art && !I.wave_empty) {
     g.text(x, y, glyphs, mix(pal::bg, col, 0.8));
-  } else if (!(blank_named && !I.art && !I.unnamed)) {  // card mode: named sample-less row stays blank
+  } else {
     for (int k = 0; k < n; ++k) g.set(x + k, y, U'·', pal::faint);
   }
 }
 
-void drawCompactRow(CellGrid& g, const Rect& r, const InstRow& I, int y, float lev, bool in_cards = false) {
+void drawCompactRow(CellGrid& g, const Rect& r, const InstRow& I, int y, float lev) {
   const Rgb col = insColor(I.n);
   const int R = r.x + r.w - 3;
   drawNumber(g, r.x + 2, y, I.n, col, lev);
-  drawWave(g, r.x + 5, y, I, I.wave6, 6, col, in_cards);
+  drawWave(g, r.x + 5, y, I, I.wave6, 6, col);
   g.text(r.x + 12, y, I.name, I.unnamed ? pal::dim : pal::fg, {}, r.w - 22);
   drawMeter(g, R, y, 6, col, lev);
 }
@@ -206,14 +205,19 @@ void drawInstruments(CellGrid& g, const Rect& r, const InstData& d, const InstLi
       const Rgb col = insColor(I.n);
       const float lev = at(live.level, I.n), fl = at(live.flash, I.n);
       if (fl > 0.05f) g.bgfill(r.x + 1, y, r.w - (bar.shown ? 3 : 2), 1, mix(pal::bg, col, static_cast<double>(fl) * 0.22));
-      if (!I.art) {
-        drawCompactRow(g, r, I, y, lev, true);
+      if (!I.art && I.unnamed) {
+        drawCompactRow(g, r, I, y, lev);
         y += 1;
         continue;
       }
+      // Line 1 of a card; a named sample-less row stops here.
       drawNumber(g, r.x + 2, y, I.n, col, lev);
       g.text(r.x + 5, y, I.name, I.unnamed ? pal::dim : pal::fg, {}, r.w - mw - 9);
       drawMeter(g, R, y, mw, col, lev);
+      if (!I.art) {
+        y += 1;
+        continue;
+      }
       drawWave(g, r.x + 5, y + 1, I, I.wave14, 14, col);
       g.text(r.x + 20, y + 1, I.loop, pal::dim);
       g.rtext(R, y + 1, I.smp, pal::dim);
