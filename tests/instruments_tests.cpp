@@ -123,7 +123,7 @@ void testFullCardColumns() {
   // Second card: unnamed, one-shot, not used in faint.
   CHECK_EQ(rowText(g, 2, 4, 2), std::string("02"));
   CHECK_EQ(rowText(g, 5, 4, 9), std::string("(unnamed)"));
-  CHECK(g.get(5, 4).fg == pal::dim);
+  CHECK(g.get(5, 4).fg == mix(pal::dim, pal::faint, 0.5));
   CHECK_EQ(rowText(g, 20, 5, 6), std::string("1-shot"));
   CHECK_EQ(rowText(g, 14, 6, 8), std::string("not used"));
   CHECK(g.get(14, 6).fg == pal::faint);
@@ -225,8 +225,7 @@ void testFallbacks() {
   drawAt(g, {0, 0, 40, 7}, d);
   CHECK_EQ(rowText(g, 20, 2, 4), std::string("loop"));
   CHECK_EQ(rowText(g, 2, 4, 2), std::string("02"));
-  CHECK_EQ(rowText(g, 5, 4, 6), std::string("······"));
-  CHECK_EQ(rowText(g, 12, 4, 9), std::string("(unnamed)"));
+  CHECK_EQ(rowText(g, 5, 4, 9), std::string("(unnamed)"));
   // Footer sits on the second-to-last row only if it is free: h = 7 -> row 5.
   CHECK_EQ(rowText(g, 2, 5, 4), std::string("wave"));
 
@@ -361,7 +360,7 @@ void testNamedSampleLessRowLayout() {
   CHECK_EQ(rowText(g, 5, 2, 6), dots);
   CHECK(rowText(g, 12, 1, 9) == std::string("Sleepless"));
   // Full mode: a named sample-less row is line 1 of a card (name at x+5, no wave column);
-  // an unnamed one keeps the dots and compact columns.
+  // an unnamed one is the same, in the darker unnamed colour.
   InstOpts full;
   full.mode = kInstModeFull;
   Mixed f(3, {2, 3}, {2});
@@ -371,8 +370,20 @@ void testNamedSampleLessRowLayout() {
   CHECK(rowText(g, 5, 4, 9) == std::string("Sleepless"));
   CHECK_EQ(rowText(g, 14, 4, 4), std::string("    "));
   CHECK_EQ(rowText(g, 32, 4, 6), std::string("░░░░░░"));  // card meter, mw = 6 at w 40
-  CHECK_EQ(rowText(g, 5, 5, 6), dots);
   CHECK_EQ(rowText(g, 2, 5, 2), std::string("03"));
+  CHECK(rowText(g, 5, 5, 9) == std::string("(unnamed)"));
+  CHECK_EQ(rowText(g, 5, 5, 1).find("·"), std::string::npos);
+  CHECK_EQ(rowText(g, 14, 5, 4), std::string("    "));
+  CHECK_EQ(rowText(g, 32, 5, 6), std::string("░░░░░░"));
+  const Rgb unnamed = mix(pal::dim, pal::faint, 0.5);
+  CHECK(g.get(5, 5).fg == unnamed);
+  CHECK(g.get(5, 4).fg == pal::fg);
+  // Compact: the unnamed name keeps column 12 and the dots, in the darker colour.
+  g.clear();
+  drawInstruments(g, {0, 0, 40, 10}, f.data(), {}, compact);
+  CHECK_EQ(rowText(g, 5, 3, 6), dots);
+  CHECK(rowText(g, 12, 3, 9) == std::string("(unnamed)"));
+  CHECK(g.get(12, 3).fg == unnamed);
   // A long name shows the card name width (r.w - mw - 9 = 25), not the compact one (18).
   Mixed l(2, {2}, {2});
   l.song.inst_names[1] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
