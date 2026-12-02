@@ -184,6 +184,7 @@ bool Session::is_fav(TrackId id) const { return id < fav_.size() && fav_[id] != 
 void Session::toggle_fav(TrackId id) {
   if (id >= fav_.size()) return;
   fav_[id] = fav_[id] != 0 ? 0 : 1;
+  ++fav_revision_;
   rebuild_visible();
 }
 

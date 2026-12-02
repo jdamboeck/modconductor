@@ -7,7 +7,11 @@
 #include <string>
 #include <vector>
 
+#include <fcntl.h>
+#include <sys/file.h>
 #include <unistd.h>
+
+#include <chrono>
 
 #include "core/settings.hpp"
 #include "support/check.hpp"
@@ -45,6 +49,19 @@ int main() {
   fs::create_directories(base);
   const fs::path xdg = base / "xdg";
   const fs::path dir = xdg / "modconductor";
+
+  {  // a stale temp file with the same pid/counter name does not fail the save
+    const fs::path d = base / "stale";
+    Settings s = Settings::load_from(d);
+    s.set_volume(0.4);
+    fs::create_directories(d);
+    // First save in the process: the counter is 0. Occupy 0..2.
+    for (int i = 0; i < 3; ++i)
+      std::ofstream(d / ("config." + std::to_string(::getpid()) + "." + std::to_string(i) + ".tmp")) << "x";
+    CHECK(s.save());
+    CHECK_EQ(Settings::load_from(d).volume(), 0.4);
+  }
+
 
   // --- directory resolution ---------------------------------------------------------
   ::setenv("XDG_CONFIG_HOME", xdg.c_str(), 1);
@@ -181,6 +198,144 @@ int main() {
     CHECK(!Settings::write_atomic(blocked, "x"));
     CHECK(fs::is_directory(blocked));
     CHECK(!fs::exists(dir / "blocked.tmp"));
+  }
+
+  // --- merge across instances ----------------------------------------------------------------
+  {
+    const fs::path d = base / "merge";
+    fs::create_directories(d);
+    write_text(d / "config", "volume=0.5\neffect.x=one\nother=keep\n");
+    write_text(d / "favorites", "/a.xm\n/b.xm\n/c.xm\n");
+    Settings a = Settings::load_from(d);
+    Settings b = Settings::load_from(d);
+    a.set("effect.x", "two");
+    b.set_volume(0.8);
+    b.set("new.key", "n");
+    CHECK(a.save());
+    CHECK(b.save());
+    Settings r = Settings::load_from(d);
+    CHECK(r.get("effect.x") == std::optional<std::string>("two"));  // A's change survives B's save
+    CHECK_EQ(r.volume(), 0.8);                                      // B's change
+    CHECK(r.get("other") == std::optional<std::string>("keep"));
+    CHECK(r.get("new.key") == std::optional<std::string>("n"));
+
+    // A saved a key, then B saves without touching it: B must not revert it.
+    a.set("effect.x", "three");
+    CHECK(a.save());
+    b.set("other", "changed");
+    CHECK(b.save());
+    r = Settings::load_from(d);
+    CHECK(r.get("effect.x") == std::optional<std::string>("three"));
+    CHECK(r.get("other") == std::optional<std::string>("changed"));
+
+    // Favourites: A adds, B removes another; disk order kept, additions appended.
+    a.set_favorites({"/a.xm", "/b.xm", "/c.xm", "/new-a.xm"});
+    b.set_favorites({"/a.xm", "/c.xm"});
+    CHECK(a.save());
+    CHECK(b.save());
+    r = Settings::load_from(d);
+    CHECK(r.favorites() == (std::vector<fs::path>{"/a.xm", "/c.xm", "/new-a.xm"}));
+    // B's later save keeps A's addition; A removing it works.
+    b.set_favorites({"/a.xm", "/c.xm", "/new-b.xm"});
+    CHECK(b.save());
+    a.set_favorites({"/a.xm", "/b.xm", "/c.xm"});  // A removes /new-a.xm
+    CHECK(a.save());
+    r = Settings::load_from(d);
+    CHECK(r.favorites() == (std::vector<fs::path>{"/a.xm", "/c.xm", "/new-b.xm"}));
+    CHECK(!has_tmp_files(d));
+  }
+
+  // --- lock held elsewhere: try_save writes nothing, save() falls back after the wait ----------
+  {
+    const fs::path d = base / "lock";
+    fs::create_directories(d);
+    Settings s = Settings::load_from(d);
+    s.set_volume(0.3);
+    const int fd = ::open((d / ".lock").c_str(), O_RDWR | O_CREAT, 0644);
+    CHECK(fd >= 0);
+    CHECK(::flock(fd, LOCK_EX) == 0);
+    CHECK(!s.try_save());
+    CHECK(!fs::exists(d / "config"));
+    CHECK(s.save_config(std::chrono::milliseconds(50)));  // unmerged fallback
+    CHECK(fs::exists(d / "config"));
+    ::close(fd);
+    CHECK(s.try_save());
+  }
+
+  // --- unique temporary files, none left behind -------------------------------------------------
+  {
+    const fs::path d = base / "tmpfiles";
+    fs::create_directories(d);
+    write_text(d / "f.tmp", "stale");
+    CHECK(Settings::write_atomic(d / "f", "1"));
+    CHECK(Settings::write_atomic(d / "f", "2"));
+    CHECK_EQ(read_all(d / "f"), std::string("2"));
+    CHECK_EQ(read_all(d / "f.tmp"), std::string("stale"));  // never the shared name
+    fs::remove(d / "f.tmp");
+    CHECK(!has_tmp_files(d));
+    // Failed rename (target is a non-empty directory): no temporary file left.
+    fs::create_directories(d / "g" / "child");
+    CHECK(!Settings::write_atomic(d / "g", "x"));
+    CHECK(!has_tmp_files(d));
+    // A failed settings save leaves none either.
+    fs::create_directories(d / "config" / "child");
+    Settings s = Settings::load_from(d);
+    s.set_volume(0.1);
+    CHECK(!s.save_config());
+    CHECK(!has_tmp_files(d));
+  }
+
+  // --- debounced autosave (injected clock) -------------------------------------------------------
+  {
+    using namespace std::chrono_literals;
+    const fs::path d = base / "autosave";
+    Settings s = Settings::load_from(d);
+    SettingsAutosave as(s);
+    const auto t0 = SettingsAutosave::Clock::time_point{} + 100s;
+    std::vector<fs::path> favs;
+    auto fav_fn = [&] { return favs; };
+    CHECK(!as.tick(t0, 1.0, false, 0, fav_fn));  // first observation: nothing to save
+    CHECK(!as.pending());
+    CHECK(!fs::exists(d / "config"));
+    CHECK(!as.tick(t0 + 100ms, 0.6, false, 0, fav_fn));  // volume changed: pending, not due
+    CHECK(as.pending());
+    CHECK(!as.tick(t0 + 600ms, 0.6, false, 0, fav_fn));
+    CHECK(!fs::exists(d / "config"));
+    CHECK(as.tick(t0 + 1100ms, 0.6, false, 0, fav_fn));  // a second after the change
+    CHECK(!as.pending());
+    CHECK_EQ(Settings::load_from(d).volume(), 0.6);
+    favs = {"/x.xm"};
+    CHECK(!as.tick(t0 + 2000ms, 0.6, true, 1, fav_fn));  // hide_empty + favourites
+    CHECK(as.tick(t0 + 3000ms, 0.6, true, 1, fav_fn));
+    Settings r = Settings::load_from(d);
+    CHECK(r.get("instruments.hide_empty") == std::optional<std::string>("1"));
+    CHECK(r.favorites() == (std::vector<fs::path>{"/x.xm"}));
+    fs::remove(d / "config");  // no change, no write
+    CHECK(!as.tick(t0 + 9000ms, 0.6, true, 1, fav_fn));
+    CHECK(!fs::exists(d / "config"));
+  }
+
+  {  // debounce: due 1 s after the LAST change, capped at 5 s after the first
+    using namespace std::chrono_literals;
+    const fs::path d = base / "debounce";
+    Settings s = Settings::load_from(d);
+    SettingsAutosave as(s);
+    const auto t0 = SettingsAutosave::Clock::time_point{} + 100s;
+    std::vector<fs::path> favs;
+    auto fav_fn = [&] { return favs; };
+    as.tick(t0, 1.0, false, 0, fav_fn);
+    as.tick(t0 + 100ms, 0.9, false, 0, fav_fn);
+    as.tick(t0 + 800ms, 0.8, false, 0, fav_fn);          // moves the deadline to +1800 ms
+    CHECK(!as.tick(t0 + 1200ms, 0.8, false, 0, fav_fn));
+    CHECK(as.tick(t0 + 1900ms, 0.8, false, 0, fav_fn));
+    CHECK_EQ(Settings::load_from(d).volume(), 0.8);
+    double v = 0.8;
+    bool saved = false;
+    for (int ms = 2000; ms < 8000 && !saved; ms += 500) {  // held key, never idle for 1 s
+      v -= 0.01;
+      saved = as.tick(t0 + std::chrono::milliseconds(ms), v, false, 0, fav_fn);
+    }
+    CHECK(saved);  // the cap forced a save
   }
 
   std::error_code ec;

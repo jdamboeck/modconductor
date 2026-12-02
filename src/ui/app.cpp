@@ -3,7 +3,10 @@
 
 #include "ui/app.hpp"
 
+#include <array>
+#include <atomic>
 #include <chrono>
+#include <csignal>
 #include <exception>
 #include <functional>
 #include <future>
@@ -22,6 +25,7 @@
 #include "core/cli_args.hpp"
 #include "core/loaded_song.hpp"
 #include "core/player.hpp"
+#include "core/quit_signals.hpp"
 #include "core/search.hpp"
 #include "core/session.hpp"
 #include "core/settings.hpp"
@@ -54,6 +58,7 @@ class App final : public Commands {
   void set_quit(std::function<void()> quit) { quit_ = std::move(quit); }
   const AppResult& result() const { return result_; }
   UiState& ui() { return model_.ui; }
+  const Session& session() const { return session_; }
 
   // Asks for `id` to be played: starts loading it, or queues it behind the
   // load in flight (whose result is then dropped).
@@ -256,9 +261,16 @@ AppResult ConductorApp::run(Player& player, Session& session, Settings& settings
 
   {
     ftxui::Loop loop(&screen, component);  // restores the terminal when it goes out of scope
+    QuitSignals quit_signals;               // after the Loop: destroyed (restored) first
+    SettingsAutosave autosave(settings);
     auto next_tick = std::chrono::steady_clock::now();
     while (!loop.HasQuitted()) {
+      quit_signals.poll(screen.ExitLoopClosure());
       const auto now = std::chrono::steady_clock::now();
+      // Debounced save: UI thread only, a non-blocking lock attempt, no work
+      // unless something changed. Never on the audio thread.
+      autosave.tick(now, player.volume(), app.ui().inst_hide_empty, app.session().fav_revision(),
+                    [&app] { return app.session().favourite_paths(); });
       if (now >= next_tick) {
         screen.PostEvent(ftxui::Event::Custom);
         next_tick += kTick;
@@ -269,11 +281,13 @@ AppResult ConductorApp::run(Player& player, Session& session, Settings& settings
     }
   }
 
+  IgnoreQuitSignals keep_alive;  // a late HUP/TERM must not kill the final save
   app.stop_loader();
   AppResult result = app.result();
   settings.set_volume(player.volume());
   settings.set_favorites(session.favourite_paths());
-  settings.set(kHideEmptyKey, app.ui().inst_hide_empty ? "1" : "0");
+  if (app.ui().inst_hide_empty != (settings.get(kHideEmptyKey).value_or("0") == "1"))
+    settings.set(kHideEmptyKey, app.ui().inst_hide_empty ? "1" : "0");
   result.settings_saved = settings.save();
   return result;
 }
