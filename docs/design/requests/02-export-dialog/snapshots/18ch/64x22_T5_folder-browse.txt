@@ -1,0 +1,22 @@
+ modconductor  Cydonian Sky · dubmood · FastTracker…  [ || ]    
+┌┌─ Export · choose a folder ───────────────────────────── x ─┐┐
+││ folder                                                     ││
+││  ~/music/mods/x                                            ││
+││                                                            ││
+││   use ~/music/mods/                                        ││
+││   ..                                                       ││
+││ > xm/                                           12 modules ││
+││   + new folder                                             ││
+││                                                            ││
+││                                                            ││
+││                                                            ││
+││                                                            ││
+││                                                            ││
+││                                                            ││
+││                                                            ││
+││                                                            ││
+││                           [ Use this folder ]   [ Back ]   ││
+│└────────────────────────────────────────────────────────────┘│
+└────────────────────────────┘└───────────────────▲────────────┘
+ 1:06  ╵━━╵━━━╵━━╵━━━╵━━┃█──╵──╵───╵──╵───╵──╵──╵───╵──╵  3:00  
+ type jump   tab complete   ↑↓ move   ← up  T5 · no instruments 

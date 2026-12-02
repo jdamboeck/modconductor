@@ -1,0 +1,32 @@
+ modconductor  Cydonian Sky · dubmood · FastTracker v2.00 · xm · 18 ch · 8 ins · 12…  [ || ]    
+┌─ Playlist ──────── 18 modules ─┐┌─ Song map ─ [g] expand ────────────────────────────────────┐
+│  all 18   * favs 3             ││       01  02  03  04  05  06  07  08  09  10  11  12  13 › │
+│────────────────────────────────││ 1-3                                   ▄   ▄   ▄   ▄        │
+│ XM ·2                         ▲││ 3ch   ··· ··· ··· ··· ███ ███ ███ ███ █▆▆ █▆▆ █▆▆ █▆▆ ███  │
+│ > Cydonian Sky          * x   █││ 04                        ▄▄▄ ▄▄▄ ▄▄▄     ▄▄▄ ▄▄▄ ▄▄▄ ▄▄▄  │
+│   dubmood · xm          3:00  █││     ~ ··· ▃·· ▃·· ▃·· ▃·· ███ ███ ███ ▃·· ███ ███ ███ ███  │
+│   Songs from the synth… * x   █││ 5-12      ▄   ▄   ▄   ▄   ▄   ▄   ▄   ▄   ▄   ▄   ▄   ▄    │
+│   xm · 4ch              3:41  █││ 8ch ~ ··· █·· █·· █·· █·· █·· █·· █·· █·· █·· █·· █·· █··  │
+│ MOD ·9       ┌─ File exists ────────────────────────────────────────────── x ─┐              │
+│   space_debri│ cydonian_sky.wav already exists in                             │ ▂▃▂ ··· ···  │
+│   Captain    │ ~/music/wav/                                                   │              │
+│   Elysium    │                                                                │ ··· ··· ···  │
+│   Jester     │ Overwrite it, keep both (new file gets _2), or skip            │ ▄▄▄ ▄▄▄ ▄▄▄  │
+│   Stardust Me│ this song. In a queue the choice can apply to all.             │ ███ ███ ███  │
+│   Jester     │                                                                │              │
+│   Hybrid Song│ [ ] same choice for the rest of the queue                      │ ▃▆▃ ▃▆▃ ▃▆▃  │
+│   Jester     │                                                                │──────────────┘
+│   Guitar Slin│                                                                │──── compact ─┐
+│   Jogeir Lilj│                                                                │       ███░░░ │
+│   Klisje paa │ [ o Overwrite ] [ k Keep both ] [ s Skip ]                     │       █░░░░░ │
+│──────────────└────────────────────────────────────────────────────────────────┘       ████░░ │
+│ NOW PLAYING      ~ master fx 1 ││ 04 ▆▆▆▂▂▂ (unnamed)                                 ░░░░░░ │
+│ Cydonian Sky                   ││ 05 ▅▆▄▃▁▁ (unnamed)                                 ░░░░░░ │
+│ dubmood · xm · 18 ch · 125 bpm ││ 06 ▅█▆▄▃▃ (unnamed)                                 ░░░░░░ │
+│ ━━━━━━━━━━━─────────────────── ││ 07 █████▅ BD.WAV                                    ░░░░░░ │
+│ 1:06 / 3:00          ord 07/16 ││ 08 ▁▇▆▅▄▃ (unnamed)                                 ░░░░░░ │
+│                                ││                                                            │
+│ f fav · d delete · ↑↓ move     ││                                                            │
+└────────────────────────────────┘└────────────────────────────────────────────────────────────┘
+ 1:06  ╵━━━━━╵━━━━╵━━━━━╵━━━━━╵━━━━━┃█───╵─────╵─────╵─────╵────╵─────╵─────╵─────╵────╵  3:00  
+ o overwrite   k keep both   s skip   esc back                             T4 · no stereo stage 

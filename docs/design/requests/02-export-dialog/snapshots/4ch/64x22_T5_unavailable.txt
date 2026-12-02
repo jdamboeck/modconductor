@@ -1,0 +1,22 @@
+ modconductor  Cydonian Sky · dubmood · FastTracker…  [ || ]    
+┌─ Playlist ──── 18 modules ─┐┌─ Song map ─────────────────────┐
+│  all 18   * favs 3         ││     ‹ 04  05  06  07  08  09 › │
+│────────────────────────────││           ▄   ▄   ▄   ▄   ▄    │
+│┌─ Export problem ─────────────────────────────────────── x ─┐│
+││ ! MP3 is not available in this build                       ││
+││   your saved format was MP3; this build has no LAME        ││
+││                                                            ││
+││ Pick WAV or FLAC instead. Your choice is saved.            ││
+││                                                            ││
+││                                                            ││
+││                                                            ││
+││                                                            ││
+││                                                            ││
+││                                                            ││
+││ [ Use WAV ] [ Use FLAC ]                                   ││
+│└────────────────────────────────────────────────────────────┘│
+│                            ││       ███ ▆▆▆ ███ ███ ███ ███  │
+│ f fav · d delete · ↑↓ move ││       ███ ███ ███ ███ ███ ███  │
+└────────────────────────────┘└───────────────────▲────────────┘
+ 1:19  ╵━━╵━━╵━━╵━━╵━━╵━━█──╵──╵──╵──╵──╵──╵──╵──╵──╵───  3:24  
+ esc back                                   T5 · no instruments 

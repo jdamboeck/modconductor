@@ -1,0 +1,18 @@
+ modconductor  Cydonian Sky · d…  [ || ]    
+┌─ Playlist ────────────────── 18 modules ─┐
+│┌─ Export problem ─────────────────── x ─┐│
+││ ! No space left on device              ││
+││   wrote 31.2 of 37.9 MB to ~/music/wav ││
+││                                        ││
+││ elysium.wav was deleted. cydonian_sky… ││
+││ Free some space and retry, or skip th… ││
+││ The queue waits (1 more) until you ch… ││
+││                                        ││
+││                                        ││
+││                                        ││
+││                                        ││
+││ [ r Retry ] [ s Skip song ] [ Cancel all 
+│└────────────────────────────────────────┘│
+└──────────────────────────────────────────┘
+ 1:19  ╵╵━╵━╵━╵━╵┃█╵─╵─╵─╵╵─╵─╵─╵─╵─  3:24  
+ r retry        T6 · playlist + now playing 

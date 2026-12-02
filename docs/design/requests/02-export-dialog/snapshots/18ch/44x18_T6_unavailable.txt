@@ -1,0 +1,18 @@
+ modconductor  Cydonian Sky · d…  [ || ]    
+┌─ Playlist ────────────────── 18 modules ─┐
+│┌─ Export problem ─────────────────── x ─┐│
+││ ! MP3 is not available in this build   ││
+││   your saved format was MP3; this bui… ││
+││                                        ││
+││ Pick WAV or FLAC instead. Your choice… ││
+││                                        ││
+││                                        ││
+││                                        ││
+││                                        ││
+││                                        ││
+││                                        ││
+││ [ Use WAV ] [ Use FLAC ]               ││
+│└────────────────────────────────────────┘│
+└──────────────────────────────────────────┘
+ 1:06  ╵━╵━╵━╵━╵━█─╵─╵─╵─╵─╵─╵─╵─╵─╵  3:00  
+ esc back       T6 · playlist + now playing 

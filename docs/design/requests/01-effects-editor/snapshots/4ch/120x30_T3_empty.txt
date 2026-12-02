@@ -1,0 +1,30 @@
+ modconductor  Cydonian Sky · dubmood · FastTracker v2.00 · xm · 4 ch · 8 ins · 12 pat                        [ || ]    
+┌─ Playlist ──────────────── 18 modules ─┐┌─ Song map ────────────────────────────────────────────── 4 ch · 16 orders ─┐
+│  all 18   * favs 3            / search ││       01  02  03  04  05  06  07  08  09  10  11  12  13  14  15  16       │
+│────────────────────────────────────────││ ch01  ··· ··· ··· ··· █▓▓ █▓▓ █▓▓ █▓▓ █▓▓ █▓▓ █▓▓ █▓▓ █▓▓ █▓▓ █▓▓ ···      │
+│ XM ·2                                 ▲││ ch02~ ··· ▒·· ▒·· ▒·· ▒·· ███ ███ ███ ▒·· ███ ███ ███ ███ ▒·· ▒·· ···      │
+│ > Cydonian Sky                  * x   █││ ch03~ ··· █·· █·· █·· █·· █·· █·· █·· █·· █·· █·· █·· █·· █·· █·· ···      │
+│   dubmood · xm                  3:24  █││ ch04  ··· ███ ███ ███ ▓▓▓ ███ ███ ███ ███ ███ ███ ███ ███ ███ ███ ···      │
+│   Songs from the synthetic sty… * x   █│└───────────────────────────────▲────────────────────────────────────────────┘
+│   xm · 4ch                      3:41  █│┌─ Effects ───────────────────────────────────────────── changes apply live ─┐
+│ MOD ·9                                █││ target  [ master ] ██ [ ch01 ]  < follows the song-map row (↑↓)            │
+│   space_debris                  * x   │││                                                                            │
+│   Captain                      ··:··  │││ IN ──> ┌╌╌╌╌╌╌╌╌╌╌╌╌╌╌┐                                                    │
+│   Elysium                       * x   │││        ╎ + add pedal  ╎ ──> OUT                                            │
+│   Jester                       ··:··  │││        └╌╌╌╌╌╌╌╌╌╌╌╌╌╌┘                                                    │
+│   Stardust Memories             * x   │││                                                                            │
+│   Jester                       ··:··  │││ No pedals on ch01 yet. Press a or click + add pedal.                       │
+│   Hybrid Song                   * x   │││ This chain processes ch01 before the master chain.                         │
+│   Jester                       ··:··  │││                                                                            │
+│   Guitar Slinger                * x   ▼││                                                                            │
+│────────────────────────────────────────││                                                                            │
+│ NOW PLAYING              ~ master fx 1 ││                                                                            │
+│ Cydonian Sky                           ││                                                                            │
+│ dubmood · xm · 4 ch · 125 bpm          ││                                                                            │
+│ ━━━━━━━━━━━━━━──────────────────────── ││                                                                            │
+│ 1:19 / 3:24                  ord 07/16 ││                                                                            │
+│                                        ││                                                                            │
+│ f fav · d delete · ↑↓ move             ││                                                                            │
+└────────────────────────────────────────┘└────────────────────────────────────────────────────────────────────────────┘
+ 1:19  ╵━━━━━╵━━━━━━╵━━━━━╵━━━━━━╵━━━━━╵━━━━━━┃█────╵──────╵──────╵─────╵──────╵─────╵──────╵─────╵──────╵──────  3:24  
+ esc close   tab focus   ←→ pedal   ↑↓ param   +/- adjust   pgup/dn coarse   0 reset   b bypass   a add   T3 · no pulse 

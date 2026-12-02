@@ -1,0 +1,32 @@
+ modconductor  Cydonian Sky · dubmood · FastTracker v2.00 · xm · 4 ch · 8 ins · 12 …  [ || ]    
+┌─ Playlist ──────── 18 modules ─┐┌─ Song map ─────────────────────────────────────────────────┐
+│  all 18   * favs 3             ││       01  02  03  04  05  06  07  08  09  10  11  12  13 › │
+│────────────────────────────────││                       ▄   ▄   ▄   ▄   ▄   ▄   ▄   ▄   ▄    │
+│ XM ·2                         ▲││ ch01                  █▂▂ █▂▂ █▂▂ █▂▂ █▂▂ █▂▂ █▂▂ █▂▂ █▂▂  │
+│ > Cydonian Sky          * x   █││       ··· ··· ··· ··· ███ ███ ███ ███ ███ ███ ███ ███ ███  │
+│   dubmood · xm          3:24  █││                           ▄▄▄ ▄▄▄ ▄▄▄     ▄▄▄ ▄▄▄ ▄▄▄ ▄▄▄  │
+│   Songs from the synth… * x   █││ ch02                      ███ ███ ███     ███ ███ ███ ███  │
+│   xm · 4ch   ┌─ Exporting ──────────────────────────────────────────────── x ─┐ ███ ███ ███  │
+│ MOD ·9       │ Elysium                                                    43% │ ▄   ▄   ▄    │
+│   space_debri│ ██████████████████████████▋                                    │ █   █   █    │
+│   Captain    │ elysium.wav · WAV · with effects                               │ █·· █·· █··  │
+│   Elysium    │                                                                │ ▄▄▄ ▄▄▄ ▄▄▄  │
+│   Jester     │ queue 2/3   ████████████████████▉                          48% │ ███ ███ ███  │
+│   Stardust Me│                                                                │ ███ ███ ███  │
+│   Jester     │ + cydonian_sky.wav                                     written │              │
+│   Hybrid Song│ > elysium.wav                                              43% │              │
+│   Jester     │ · second_reality.wav                                   waiting │              │
+│   Guitar Slin│                                                                │──────────────┘
+│   Jogeir Lilj│                                                                │──── compact ─┐
+│   Klisje paa │                                                                │       ██░░░░ │
+│──────────────│ [ Cancel song ] [ Cancel all ]  finished files stay   [ Hide ] │       █░░░░░ │
+│ NOW PLAYING  └────────────────────────────────────────────────────────────────┘       ███░░░ │
+│ Cydonian Sky                   ││ 04 ▆▆▆▂▂▂ (unnamed)                                 ░░░░░░ │
+│ dubmood · xm · 4 ch · 125 bpm  ││ 05 ▅▆▄▃▁▁ (unnamed)                                 ░░░░░░ │
+│ ━━━━━━━━━━━─────────────────── ││ 06 ▅█▆▄▃▃ (unnamed)                                 ░░░░░░ │
+│ 1:19 / 3:24          ord 07/16 ││ 07 █████▅ BD.WAV                                    ░░░░░░ │
+│                                ││ 08 ▁▇▆▅▄▃ (unnamed)                                 ░░░░░░ │
+│ f fav · d delete · ↑↓ move     ││                                                            │
+└────────────────────────────────┘└────────────────────────────────────────────────────────────┘
+ 1:19  ╵━━━━╵━━━━╵━━━━╵━━━━╵━━━━╵━━━━┃█───╵────╵────╵────╵────╵────╵────╵────╵────╵─────  3:24  
+ c cancel job   X cancel all   h hide   esc hide                           T4 · no stereo stage 
