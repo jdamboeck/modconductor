@@ -760,6 +760,7 @@ void test_swap() {
   CHECK_EQ(s.song_generation, gen2);
   CHECK_EQ(s.volume, 0.3f);
   CHECK(!s.mute[2]);
+  CHECK(s.frame.vu_mono[2] > 0.0f);  // the new song's channel 2 is not muted
   REQUIRE(!s.rows.empty());
   for (const auto& r : s.rows) CHECK_EQ(r.generation, gen2);
   CHECK(s.rows.front().discontinuity);

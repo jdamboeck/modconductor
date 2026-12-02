@@ -136,6 +136,10 @@ void Player::swap(std::unique_ptr<LoadedSong> next) {
     end_at_start_ = false;
     audio_mute_.reset();
     want_paused_.store(false, std::memory_order_relaxed);  // a swap resets pause and mute
+    // Published under the graph lock too, so the audio thread never reads the
+    // old song's mask once it has taken the new song.
+    mute_.reset();
+    publish_mute();
     {
       std::lock_guard<std::mutex> pk(pending_mutex_);
       has_pending_.store(false, std::memory_order_relaxed);  // seeks of the old song
@@ -147,8 +151,6 @@ void Player::swap(std::unique_ptr<LoadedSong> next) {
   }
   generation_ = gen;
   paused_ = false;
-  mute_.reset();
-  publish_mute();
   nch_ = has_song ? nch : 0;
   info_ = std::move(info);
   art_ = std::move(art);
