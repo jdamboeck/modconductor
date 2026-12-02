@@ -163,8 +163,44 @@ void drawHeader(CellGrid& g, const FrameModel& m, std::vector<Hit>& hits) {
   g.text(0, 0, kBrand, pal::bg, pal::acc);
 
   const HeaderInfo& h = headerInfo(m);
-  if (!h.any) return;
-  const int reserve = W >= 150 ? 76 : 12;
+
+  // The position readout (from 150 cols) ends at W-12; the button sits at W-10.
+  const int bx = W - 10;
+  char pos[96];
+  int posW = 0;
+  if (h.any && W >= 150) {
+    const Frame& f = m.snap.frame;
+    const long bpm = std::isfinite(f.tempo) ? std::lround(f.tempo) : 0;
+    std::snprintf(pos, sizeof pos, "ord %02d/%02d  pat %02X  row %02X  spd %d  bpm %ld  ", f.order + 1, h.norders,
+                  static_cast<unsigned>(std::max(0, f.pattern)), static_cast<unsigned>(std::max(0, f.row)), f.speed,
+                  bpm);
+    posW = cps(pos);
+  }
+
+  // Playback error chip: right part of the header, before the right-side items.
+  // It may truncate the title and the info text (#23 owns the final rules).
+  std::string_view chip;
+  int chipX = W, chipW = 0;
+  if (m.snap.error_kind != PlaybackError::none) {
+    chip = m.snap.error_kind == PlaybackError::device ? "! audio device error · retrying" : "! playback error";
+    const int itemsLeft = !h.any ? W : (posW > 0 ? bx - 2 - posW : bx);
+    const int right = itemsLeft - 1;  // one blank cell before the items; last chip column
+    const int avail = right - kTitleX + 1;
+    if (avail > 0) {
+      chipW = std::min(cps(chip), avail);
+      chipX = right - chipW + 1;
+    }
+  }
+  const int chipReserve = chipW > 0 ? W - chipX + 1 : 0;
+  auto drawChip = [&] {
+    if (chipW > 0) g.text(chipX, 0, chip, pal::warn, pal::head, chipW);
+  };
+
+  if (!h.any) {
+    drawChip();
+    return;
+  }
+  const int reserve = std::max(W >= 150 ? 76 : 12, chipReserve);
   int x = kTitleX;
   x += g.text(x, 0, h.title, pal::hi, pal::head, std::max(0, W - x - reserve)) + 1;
 
@@ -182,7 +218,6 @@ void drawHeader(CellGrid& g, const FrameModel& m, std::vector<Hit>& hits) {
   appendSep(s, buf);
   g.text(x, 0, s, pal::dim, pal::head, std::max(0, W - x - reserve));
 
-  const int bx = W - 10;
   const bool paused = m.snap.paused;
   g.text(bx, 0, paused ? "[ >  ]" : "[ || ]", pal::hi, pal::head);
   // Hit only where the button is drawn: clip to the grid.
@@ -196,14 +231,8 @@ void drawHeader(CellGrid& g, const FrameModel& m, std::vector<Hit>& hits) {
   pause.action.code = kChromePause;
   if (pause.r.w > 0) hits.push_back(pause);
 
-  if (W >= 150) {
-    const Frame& f = m.snap.frame;
-    const long bpm = std::isfinite(f.tempo) ? std::lround(f.tempo) : 0;
-    std::snprintf(buf, sizeof buf, "ord %02d/%02d  pat %02X  row %02X  spd %d  bpm %ld  ", f.order + 1, h.norders,
-                  static_cast<unsigned>(std::max(0, f.pattern)), static_cast<unsigned>(std::max(0, f.row)), f.speed,
-                  bpm);
-    g.rtext(bx - 2, 0, buf, pal::dim, pal::head);
-  }
+  if (posW > 0) g.rtext(bx - 2, 0, pos, pal::dim, pal::head);
+  drawChip();
   if (m.loop) g.text(W - 3, 0, "↻1", pal::acc, pal::head);
 }
 

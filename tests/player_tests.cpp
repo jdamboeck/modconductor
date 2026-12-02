@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <new>
 #include <stdexcept>
@@ -149,10 +150,12 @@ struct Rig {
   std::unique_ptr<Player> player;
   double t = 10.0;  // test clock, seconds
 
-  Rig() {
+  explicit Rig(std::function<bool()> fault = {}, double recover_interval_s = 2.0) {
     auto o = std::make_unique<ManualAudioOutput>(kLatency, kRate, kFrames);
     out = o.get();
     PlayerOptions opts;
+    opts.recover_interval_s = recover_interval_s;
+    opts.render_fault = std::move(fault);
     opts.clock = [this] { return TimePoint{} + std::chrono::nanoseconds(clock_ns.load()); };
     set_clock(t);
     player = std::make_unique<Player>(std::move(o), std::move(opts));
@@ -795,6 +798,128 @@ void test_volume() {
   CHECK_EQ(b.player->volume(), 1.0f);
 }
 
+// A failing output freezes playback (position, rows, meters), reports a device
+// error, and playback continues from the same position once recover() works.
+void test_device_failure() {
+  Rig rig({}, 0.2);  // recover attempts every 0.2 s of test clock
+  rig.player->set_loop(true);
+  rig.player->swap(load(16));
+  rig.step(5);
+  CHECK(!rig.player->snapshot(kFarFuture).error);
+
+  rig.out->set_fail_writes(true);
+  rig.step(3);  // the first failing write flags the error
+  const Snapshot a = rig.player->snapshot(kFarFuture);
+  CHECK(a.error);
+  CHECK(a.error_kind == PlaybackError::device);
+  CHECK(!a.error_message.empty());
+  CHECK_EQ(a.error_generation, rig.player->song_generation());
+  CHECK(rig.player->error());
+  REQUIRE(a.has_frame);
+
+  rig.step(12);  // still failing: nothing moves
+  const Snapshot b = rig.player->snapshot(kFarFuture);
+  CHECK(b.error_kind == PlaybackError::device);
+  CHECK(b.rows.empty());
+  CHECK_EQ(b.frame.pos_s, a.frame.pos_s);
+  CHECK_EQ(b.frame.order, a.frame.order);
+  CHECK_EQ(b.frame.row, a.frame.row);
+  CHECK(rig.out->recover_calls() >= 1u);  // it tried (and failed)
+
+  // Commands still drain while frozen: a mute and a pause are applied.
+  rig.player->set_mute(1, true);
+  rig.step(2);
+  CHECK(rig.player->snapshot(kFarFuture).mute[1]);
+
+  rig.out->set_recover_ok(true);
+  rig.step(14);  // past the next 0.2 s retry
+  const Snapshot c = rig.player->snapshot(kFarFuture);
+  CHECK(!c.error);
+  CHECK(c.error_kind == PlaybackError::none);
+  CHECK(c.error_message.empty());
+  CHECK(!rig.player->error());
+  rig.step(6);
+  const Snapshot d = rig.player->snapshot(kFarFuture);
+  CHECK(!d.error);
+  CHECK(d.frame.pos_s > b.frame.pos_s);  // continues from the frozen position
+  CHECK(d.frame.pos_s - b.frame.pos_s < 1.0);  // no jump
+  CHECK(!d.rows.empty());
+}
+
+// A throwing render (test hook) sets a render error for that song, stops
+// rendering it with no further throws, and a new song clears the error.
+void test_render_failure() {
+  std::atomic<bool> fault{false};
+  std::atomic<int> calls{0};
+  Rig rig([&] {
+    if (!fault.load()) return false;
+    calls.fetch_add(1);
+    return true;
+  });
+  rig.player->set_loop(true);
+  rig.player->swap(load(16));
+  rig.step(5);
+  CHECK(!rig.player->snapshot(kFarFuture).error);
+
+  fault.store(true);
+  rig.step(3);
+  const Snapshot a = rig.player->snapshot(kFarFuture);
+  CHECK(a.error);
+  CHECK(a.error_kind == PlaybackError::render);
+  CHECK(!a.error_message.empty());
+  CHECK_EQ(a.error_generation, rig.player->song_generation());
+  CHECK_EQ(calls.load(), 1);
+
+  rig.step(10);
+  const Snapshot b = rig.player->snapshot(kFarFuture);
+  CHECK_EQ(calls.load(), 1);  // never rendered (nor thrown) again
+  CHECK(b.error_kind == PlaybackError::render);
+  CHECK(b.rows.empty());
+  CHECK_EQ(b.frame.pos_s, a.frame.pos_s);
+  const auto buf = rig.out->last_buffer();
+  CHECK(std::all_of(buf.begin(), buf.end(), [](float v) { return v == 0.0f; }));
+  rig.player->seek_order(1);  // commands keep draining; the song stays stopped
+  rig.step(3);
+  CHECK_EQ(calls.load(), 1);
+  CHECK(rig.player->snapshot(kFarFuture).error_kind == PlaybackError::render);
+
+  fault.store(false);
+  rig.player->swap(load(16));  // a new song clears it
+  rig.step(5);
+  const Snapshot c = rig.player->snapshot(kFarFuture);
+  CHECK(!c.error);
+  CHECK(c.error_kind == PlaybackError::none);
+  CHECK_EQ(c.song_generation, rig.player->song_generation());
+  REQUIRE(c.has_frame);
+  CHECK(c.frame.pos_s > 0.0);
+  CHECK(!c.rows.empty());
+}
+
+// No allocation on the audio thread while the device is failing and recovering.
+void test_no_allocation_device_failure() {
+  Rig rig({}, 0.3);
+  rig.player->set_loop(true);
+  rig.player->swap(load(16));
+  rig.step(20);
+  (void)rig.player->snapshot(kFarFuture);
+  g_audio_tid.store(rig.out->writer_thread());
+  g_audio_allocs.store(0);
+  g_count.store(true);
+  rig.out->set_fail_writes(true);
+  for (int i = 0; i < 30; ++i) {
+    rig.step();
+    (void)rig.player->snapshot(at(rig.now()));
+  }
+  rig.out->set_recover_ok(true);
+  for (int i = 0; i < 40; ++i) {
+    rig.step();
+    (void)rig.player->snapshot(at(rig.now()));
+  }
+  g_count.store(false);
+  CHECK(!rig.player->error());
+  CHECK_EQ(g_audio_allocs.load(), 0L);
+}
+
 // Steady state between loop points: no allocation at all. The song is long
 // enough (16 orders, ~10 s, ~470 buffers) that the 220 buffers never wrap;
 // test_allocation_at_wrap covers the loop point.
@@ -891,6 +1016,9 @@ int main() {
   test_swap();
   test_volume();
   test_no_allocation();
+  test_device_failure();
+  test_render_failure();
+  test_no_allocation_device_failure();
   test_allocation_at_wrap();
   return check::report();
 }

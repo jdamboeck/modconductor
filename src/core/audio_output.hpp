@@ -38,9 +38,15 @@ class AudioOutput {
   // Makes a blocked or future write() return promptly (used on shutdown).
   virtual void interrupt() {}
 
-  // Set once a fatal device error occurred; never cleared.
+  // Set once a fatal device error occurred; cleared only by a successful recover().
   virtual bool error() const { return false; }
   virtual std::string error_message() const { return {}; }
+
+  // Tries to bring a failed output back (the PortAudio backend closes and
+  // reopens its stream). On success error() is false again and write() works.
+  // Called only from the audio thread, and only while error() is true or a
+  // write() returned false. May block. Default: no recovery.
+  virtual bool recover() { return false; }
 };
 
 inline constexpr int kDefaultSampleRate = 48000;
@@ -81,6 +87,16 @@ class ManualAudioOutput final : public AudioOutput {
   double latency_s() const override { return latency_s_; }
   bool write(const float* interleaved, int frames) override;
   void interrupt() override;
+  bool error() const override;
+  std::string error_message() const override;
+  bool recover() override;
+
+  // Test side: while failing, every write() (once permitted by step()) returns
+  // false and sets error(). recover() succeeds only while recovery is allowed,
+  // and then ends the failure.
+  void set_fail_writes(bool on);
+  void set_recover_ok(bool on);
+  std::uint64_t recover_calls() const;
 
   // Test side: lets n more writes complete, then waits until the writer has
   // finished processing them and is blocked in its next write() (or was
@@ -103,6 +119,10 @@ class ManualAudioOutput final : public AudioOutput {
   std::uint64_t written_ = 0;   // writes completed so far
   std::uint64_t entered_ = 0;   // write() calls started so far
   bool interrupted_ = false;
+  bool fail_writes_ = false;
+  bool recover_ok_ = false;
+  bool error_ = false;
+  std::uint64_t recover_calls_ = 0;
   std::vector<float> last_;     // preallocated
   std::thread::id writer_{};
 };
