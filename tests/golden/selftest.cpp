@@ -170,8 +170,9 @@ void comparatorTests() {
     CHECK(find(r, Region::Chrome)->outcome == RegionResult::Outcome::Pass);
     CHECK(find(r, Region::Playlist)->outcome == RegionResult::Outcome::Pass);
     CHECK_EQ(find(r, Region::SongMap)->details.size(), std::size_t(1));
-    CHECK(find(r, Region::SongMap)->details[0].find("region=song_map row=" + std::to_string(map.y + 2) +
-                                                    " col=" + std::to_string(map.x + 5)) != std::string::npos);
+    CHECK(find(r, Region::SongMap)->details[0].find(" row " + std::to_string(map.y + 2) +
+                                                    " col " + std::to_string(map.x + 5) + ": expected '") !=
+          std::string::npos);
   }
   {  // the same difference under a mask passes; one cell outside it fails
     const std::vector<Mask> masks = {
@@ -247,24 +248,17 @@ void comparatorTests() {
     CHECK(!r.ok());
     CHECK(!r.problems.empty());
   }
-  {  // more than kMaxDetailsPerRegion mismatches: all counted, the first few kept
+  {  // every mismatching cell gets its own line
     Screen got = blank(W, H, U'#');
     const CaseResult r = compareCase(want, got, spec);
     CHECK(find(r, Region::Chrome)->mismatches == W * 3);
-    CHECK_EQ(find(r, Region::Chrome)->details.size(), std::size_t(kMaxDetailsPerRegion));
+    CHECK_EQ(find(r, Region::Chrome)->details.size(), std::size_t(W * 3));
   }
 }
 
 void diffFormatTests() {
-  const std::u32string want = U"┌─ Playlist ─┐";
-  const std::u32string got = U"┌─ Playlisx ─┐";
-  const std::string s = formatMismatch("4ch", 44, 18, Region::Playlist, 9, 1, want, got);
-  const std::string expect =
-      "golden mismatch: 4ch 44x18 region=playlist row=1 col=9\n"
-      "  want: ┌─ Playlist ─┐\n"
-      "   got: ┌─ Playlisx ─┐\n"
-      "                 ^\n";
-  CHECK_EQ(s, expect);
+  const std::string s = formatMismatch("4ch", 44, 18, 9, 1, U'l', U'x');
+  CHECK_EQ(s, std::string("4ch/44x18 row 1 col 9: expected 'l' got 'x'\n"));
 
   // The report prints region -> outcome.
   CaseResult r;
@@ -290,6 +284,81 @@ void diffFormatTests() {
         std::string::npos);
   CHECK(rep.find("log          stub  FAIL") != std::string::npos);
   CHECK(rep.find("pulse        stub  skipped  not in this tier") != std::string::npos);
+}
+
+void maskGeometryTests() {
+  const Rect box{10, 4, 40, 12};
+  const auto at = [&](int x, int y, int w, int h) { return resolveMask(Mask{"T", Region::Log, "*", "*", x, y, w, h, "t"}, box); };
+  CHECK(at(1, 1, -1, -1) == (Rect{11, 5, 38, 10}));  // the interior of the box
+  CHECK(at(-8, 1, 6, -2) == (Rect{42, 5, 6, 9}));
+  CHECK(at(2, -3, 5, 2) == (Rect{12, 13, 5, 2}));
+  CHECK(at(0, 0, 0, 0) == box);
+
+  // clamp_interior: a mask taller than the interior never reaches the border rows or columns.
+  const auto clamped = [&](int x, int y, int w, int h) {
+    return resolveMask(Mask{"T", Region::Instruments, "*", "*", x, y, w, h, "t", true}, box);
+  };
+  CHECK(clamped(-8, 1, 6, 8) == (Rect{42, 5, 6, 8}));    // fits: unchanged
+  CHECK(clamped(-8, 1, 6, 30) == (Rect{42, 5, 6, 10}));  // stops above the bottom border (rows 5..14)
+  CHECK(clamped(-8, 0, 6, 3) == (Rect{42, 5, 6, 2}));    // starts below the top border
+  CHECK(clamped(0, 1, 60, 2) == (Rect{11, 5, 38, 2}));   // stays between the side borders
+}
+
+void cardMetaTests() {
+  const std::u32string want = U"dubmood · xm · 18 ch · 125 bpm       ";
+  CHECK(checkCardMetaLine(want, U"xm · 18 ch · 125 bpm                ").empty());
+  CHECK(!checkCardMetaLine(want, U"dubmood · xm · 18 ch · 125 bpm     ").empty());  // injected artist
+  CHECK(!checkCardMetaLine(want, U"xm · 18 ch                         ").empty());   // bpm lost
+  CHECK(!checkCardMetaLine(want, U"xm · 4 ch · 125 bpm                ").empty());
+  // truncated in the snapshot (64x22): the render is the longer, untruncated text
+  CHECK(checkCardMetaLine(U"dubmood · xm · 18 ch · 12…", U"xm · 18 ch · 125 bpm").empty());
+  CHECK(!checkCardMetaLine(U"dubmood · xm · 18 ch · 12…", U"xm · 18 ch · 99 bpm").empty());
+}
+
+void maskTableTests() {
+  int la1 = 0;
+  for (const Mask& m : masks())
+    if (std::string(m.id) == "LA1") {
+      ++la1;
+      CHECK(m.region == Region::NowPlaying && m.y == 3);
+    }
+  CHECK(la1 == 1);  // one entry for every size and variant
+  for (const Mask& m : masks())
+    if (std::string(m.id) == "LI1") CHECK(m.clamp_interior);
+}
+
+// --- colour spot checks ----------------------------------------------------------
+
+void colourTests() {
+  const ui::Layout L = ui::computeLayout(120, 30, 7);
+  ui::CellGrid g(120, 30);
+  g.fill(0, 0, 120, 1, U' ', ui::pal::fg, ui::pal::head);
+  g.text(0, 0, " brand ", ui::pal::bg, ui::pal::acc);
+  g.box(L.playlist.x, L.playlist.y, L.playlist.w, L.playlist.h, "Playlist", ui::pal::acc, ui::pal::acc, "18 modules");
+  for (const auto& b : L.boxes)
+    if (b) g.box(b->x, b->y, b->w, b->h, "Panel", ui::pal::line, ui::pal::acc, "label");
+  const Screen want = screenOf(g);
+  CHECK(checkColours("18ch", g, want, L, true).empty());
+
+  const Rect& pl = L.playlist;
+  const Rect& map = *L.box(ui::BoxId::Map);
+  const auto fails = [&](int x, int y, ui::Rgb fg, const char* what) {
+    ui::CellGrid h = g;
+    h.set(x, y, h.get(x, y).ch, fg);
+    const std::vector<std::string> bad = checkColours("18ch", h, want, L, true);
+    CHECK_EQ(bad.size(), std::size_t(1));
+    CHECK(!bad.empty() && bad[0].find(what) != std::string::npos);
+  };
+  fails(map.x, map.y + 3, ui::pal::dim, "border");
+  fails(map.x + 3, map.y, ui::pal::fg, "title");
+  fails(map.right() - 4, map.y, ui::pal::fg, "right label");
+  fails(pl.x, pl.y + 2, ui::pal::line, "border");  // the focused Playlist box is acc
+  {
+    ui::CellGrid h = g;
+    h.set(60, 0, U' ', ui::pal::fg, ui::pal::bg);
+    CHECK_EQ(checkColours("18ch", h, want, L, true).size(), std::size_t(1));
+  }
+  CHECK(!checkColours("18ch", g, want, L, false).empty());  // unfocused Playlist would be `line`
 }
 
 // --- snapshots ---------------------------------------------------------------------
@@ -531,6 +600,10 @@ int main() {
   regionTests();
   comparatorTests();
   diffFormatTests();
+  colourTests();
+  maskGeometryTests();
+  cardMetaTests();
+  maskTableTests();
   snapshotTests();
   tableTests();
   transportTests();

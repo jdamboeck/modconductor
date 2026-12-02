@@ -4,6 +4,7 @@
 // There is no update mode: the snapshots are never written.
 
 #include <string>
+#include <utility>
 #include <string_view>
 #include <vector>
 
@@ -49,6 +50,22 @@ std::vector<std::string> checkTransportRow(const std::u32string& row, const Tran
 // tick in either row. Empty when they agree.
 std::vector<std::string> checkTransportTicksAgainstSnapshot(const std::u32string& want_row, const TransportExpect& e);
 
+// Static colour spot checks on the rendered grid, against palette tokens (never the .ans files):
+//   box border cells (corners, top and bottom runs, left edge, right edge unless the box is the
+//   Playlist, whose right edge carries the scrollbar) are `line`, the focused Playlist box `acc`;
+//   panel titles are `acc`; top-border right labels are `dim`; row 0 has bg `head` (after the brand chip).
+// `want` (the snapshot) locates the titles and labels. One message per failing cell, formatted
+// like formatMismatch ("<set>/<size> row R col C: ...").
+std::vector<std::string> checkColours(const std::string& variant, const ui::CellGrid& got, const Screen& want,
+                                      const ui::Layout& layout, bool playlist_focused);
+
+// LA1: the now-playing card's meta line is masked in the character diff, because the real app shows
+// no artist for XM (D29), which shifts the whole line. This checks it instead. `want` and `got` are the
+// card's inner cells of that row (snapshot and render). The snapshot line minus its `dubmood · ` prefix
+// must equal the render (spaces trimmed); when the snapshot ends in `…` (truncated) the render must
+// start with the text before it. Empty when it holds, else a description.
+std::string checkCardMetaLine(std::u32string_view want, std::u32string_view got);
+
 struct CaseSpec {
   std::string variant;  // "4ch" or "18ch"
   int cols = 0, rows = 0;
@@ -65,11 +82,12 @@ struct RegionResult {
   Region region = Region::Chrome;
   Status status = Status::Stub;
   Outcome outcome = Outcome::Pass;
+  ui::Rect bounds;           // the region's bounds (what masks are relative to)
   int compared = 0;          // cells compared
   int masked = 0;            // cells skipped by a mask
   int interior_skipped = 0;  // stub regions: cells not compared
   int mismatches = 0;
-  std::vector<std::string> details;  // the first mismatches, formatted (see formatMismatch)
+  std::vector<std::string> details;  // one line per mismatching cell (see formatMismatch)
 };
 
 struct CaseResult {
@@ -77,17 +95,17 @@ struct CaseResult {
   int cols = 0, rows = 0;
   std::vector<RegionResult> regions;
   std::vector<std::string> problems;  // shape faults, L1 faults
+  std::vector<std::pair<int, int>> masked_cells;  // (x, y) of every cell a mask skipped
   bool ok() const;
 };
 
-inline constexpr int kMaxDetailsPerRegion = 5;
-
 CaseResult compareCase(const Screen& want, const Screen& got, const CaseSpec& spec);
 
-// "golden mismatch: 18ch 180x54 region=chrome row=0 col=152" followed by the
-// expected and actual line and a caret under the column.
-std::string formatMismatch(const std::string& variant, int cols, int rows, Region region, int x, int y,
-                           std::u32string_view want_line, std::u32string_view got_line);
+// One line per mismatching cell: "18ch/180x54 row 0 col 152: expected 'x' got 'y'\n".
+std::string formatMismatch(const std::string& variant, int cols, int rows, int x, int y, char32_t want, char32_t got);
+
+// The render with every masked cell shown as '?' (what golden_out/<set>/<size>.txt holds).
+Screen annotateMasks(const Screen& got, const CaseResult& r);
 
 // One line per region: "  chrome       ready  pass  ...".
 std::string formatReport(const CaseResult& r);

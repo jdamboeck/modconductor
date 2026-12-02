@@ -80,12 +80,34 @@ bool runCase(const Fixture& fx, const GoldenSize& sz) {
     for (const std::string& d : r.details) std::fputs(d.c_str(), stdout);
   ok = ok && res.ok();
 
-  if (!res.ok()) {
+  // LA1: the card meta line is masked (no artist for XM), so check its text here.
+  if (const auto card = nowPlayingCard(spec.layout.playlist, fx.info->nch); card.w > 4 && spec.layout.playlist.w > 0) {
+    const auto row = [&](const Screen& s) {
+      return s[static_cast<std::size_t>(card.y + 3)].substr(static_cast<std::size_t>(card.x + 2),
+                                                             static_cast<std::size_t>(card.w - 4));
+    };
+    if (const std::string err = checkCardMetaLine(row(want), row(got)); !err.empty()) {
+      std::printf("  FAIL %s %s\n", name.c_str(), err.c_str());
+      ok = false;
+    }
+  }
+
+  // Static colours against palette tokens, and determinism (a second render is identical).
+  for (const std::string& line : checkColours(fx.variant, grid, want, spec.layout, true)) {
+    std::fputs(line.c_str(), stdout);
+    ok = false;
+  }
+  if (screenOf(renderGolden(fx, sz.cols, sz.rows)) != got) {
+    std::printf("  FAIL a second render of the same state differs\n");
+    ok = false;
+  }
+
+  {
     const std::filesystem::path out =
         std::filesystem::path(MODCONDUCTOR_GOLDEN_OUT_DIR) / fx.variant / (sizeName(sz.cols, sz.rows) + ".txt");
     std::error_code ec;
     std::filesystem::create_directories(out.parent_path(), ec);
-    std::ofstream(out, std::ios::binary) << encodeScreen(got);
+    std::ofstream(out, std::ios::binary) << encodeScreen(annotateMasks(got, res));
     std::printf("  render written to golden_out/%s/%s.txt\n", fx.variant.c_str(), sizeName(sz.cols, sz.rows).c_str());
   }
   std::printf("  %s\n", ok ? "PASS" : "FAIL");

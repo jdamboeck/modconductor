@@ -38,7 +38,8 @@ Status regionStatus(Region r);  // the status table of masks.cpp
 
 // One masked rectangle. x/y/w/h are relative to the region's bounds:
 // negative x or y counts from the right or bottom edge, w or h = 0 means "up
-// to the edge". variant is "4ch", "18ch" or "*"; size is "WxH" or "*".
+// to the edge", a negative w or h stops that many cells before the edge. variant is "4ch",
+// "18ch" or "*"; size is "WxH" or "*".
 struct Mask {
   const char* id;
   Region region;
@@ -46,6 +47,8 @@ struct Mask {
   const char* size;
   int x, y, w, h;
   const char* reason;
+  // true: the resolved rectangle is clamped to the box interior (never covers the border).
+  bool clamp_interior = false;
 };
 
 const std::vector<Mask>& masks();
