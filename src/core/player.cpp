@@ -54,16 +54,45 @@ bool Player::error() const { return device_failed_.load(std::memory_order_acquir
 
 void Player::push_command(Command c) {
   c.generation = generation_;
-  // The queue is drained every buffer; a full queue (256 pending commands)
-  // means the audio thread is stalled, and the command is dropped.
-  (void)commands_.try_push(c);
+  // The queue is drained every buffer; it is full only while the audio thread
+  // is stalled. Then the newest seek waits in one pending slot (later seeks
+  // replace it, so the order is kept and the newest is never lost).
+  std::lock_guard<std::mutex> lk(pending_mutex_);
+  if (!has_pending_.load(std::memory_order_relaxed) && commands_.try_push(c)) return;
+  dropped_.fetch_add(1, std::memory_order_relaxed);
+  pending_seek_ = c;
+  has_pending_.store(true, std::memory_order_release);
 }
 
-void Player::push_mute_mask() {
-  Command c;
-  c.type = CmdType::SetMuteMask;
-  c.mask = mute_;
-  push_command(c);
+void Player::publish_mute() {
+  const std::uint32_t seq = mute_seq_.load(std::memory_order_relaxed);
+  mute_seq_.store(seq + 1, std::memory_order_relaxed);
+  std::atomic_thread_fence(std::memory_order_release);
+  for (std::size_t w = 0; w < kMuteWords; ++w) {
+    std::uint64_t bits = 0;
+    for (std::size_t b = 0; b < 64 && w * 64 + b < kMaxChannels; ++b) {
+      if (mute_[w * 64 + b]) bits |= std::uint64_t{1} << b;
+    }
+    want_mute_[w].store(bits, std::memory_order_relaxed);
+  }
+  mute_seq_.store(seq + 2, std::memory_order_release);
+}
+
+bool Player::read_mute(std::bitset<kMaxChannels>& out) const {
+  for (int attempt = 0; attempt < 4; ++attempt) {
+    const std::uint32_t s1 = mute_seq_.load(std::memory_order_acquire);
+    if ((s1 & 1u) != 0) continue;
+    std::array<std::uint64_t, kMuteWords> words{};
+    for (std::size_t w = 0; w < kMuteWords; ++w) words[w] = want_mute_[w].load(std::memory_order_relaxed);
+    std::atomic_thread_fence(std::memory_order_acquire);
+    if (mute_seq_.load(std::memory_order_relaxed) != s1) continue;
+    out.reset();
+    for (std::size_t ch = 0; ch < kMaxChannels; ++ch) {
+      if ((words[ch / 64] >> (ch % 64)) & 1u) out[ch] = true;
+    }
+    return true;
+  }
+  return false;  // the UI thread was mid-write; the next buffer reads it
 }
 
 void Player::swap(std::unique_ptr<LoadedSong> next) {
@@ -106,6 +135,15 @@ void Player::swap(std::unique_ptr<LoadedSong> next) {
     pos_offset_ = 0;
     end_at_start_ = false;
     audio_mute_.reset();
+    want_paused_.store(false, std::memory_order_relaxed);  // a swap resets pause and mute
+    // Published under the graph lock too, so the audio thread never reads the
+    // old song's mask once it has taken the new song.
+    mute_.reset();
+    publish_mute();
+    {
+      std::lock_guard<std::mutex> pk(pending_mutex_);
+      has_pending_.store(false, std::memory_order_relaxed);  // seeks of the old song
+    }
     pan_hold_.fill(0.5f);
     render_failed_ = false;  // a new song clears a render error
     error_dirty_ = false;
@@ -113,7 +151,6 @@ void Player::swap(std::unique_ptr<LoadedSong> next) {
   }
   generation_ = gen;
   paused_ = false;
-  mute_.reset();
   nch_ = has_song ? nch : 0;
   info_ = std::move(info);
   art_ = std::move(art);
@@ -129,6 +166,7 @@ Snapshot Player::snapshot(TimePoint now) {
   s.song_generation = generation_;
   s.nch = nch_;
   s.volume = volume();
+  s.dropped_commands = dropped_.load(std::memory_order_relaxed);
   const bool device = error();
   for (int ch = 0; ch < kMaxChannels; ++ch) s.mute[static_cast<std::size_t>(ch)] = mute_[static_cast<std::size_t>(ch)];
 
@@ -184,10 +222,7 @@ Snapshot Player::snapshot(TimePoint now) {
 
 void Player::toggle_pause() {
   paused_ = !paused_;
-  Command c;
-  c.type = CmdType::SetPaused;
-  c.flag = paused_;
-  push_command(c);
+  want_paused_.store(paused_, std::memory_order_release);
 }
 
 void Player::seek_order(int order) {
@@ -211,16 +246,13 @@ void Player::set_volume(float v) {
 
 void Player::set_loop(bool on) {
   loop_ = on;
-  Command c;
-  c.type = CmdType::SetLoop;
-  c.flag = on;
-  push_command(c);
+  want_loop_.store(on, std::memory_order_release);
 }
 
 void Player::set_mute(int ch, bool on) {
   if (ch < 0 || ch >= nch_) return;
   mute_[static_cast<std::size_t>(ch)] = on;
-  push_mute_mask();
+  publish_mute();
 }
 
 void Player::solo(const std::vector<int>& chs) {
@@ -231,7 +263,7 @@ void Player::solo(const std::vector<int>& chs) {
       if (ch >= 0 && ch < nch_) mute_[static_cast<std::size_t>(ch)] = false;
     }
   }
-  push_mute_mask();
+  publish_mute();
 }
 
 // --- audio thread ----------------------------------------------------------
@@ -260,59 +292,84 @@ void Player::seeked(openmpt::module_ext& m) {
   }
 }
 
-void Player::drain_commands() {
-  Command c;
-  while (commands_.try_pop(c)) {
-    if (c.generation != audio_gen_) continue;  // issued for a song that was swapped out
-    openmpt::module_ext* m = song_ ? song_->module.get() : nullptr;
+void Player::apply_loop(bool on) {
+  audio_loop_ = on;
+  openmpt::module_ext* m = song_ ? song_->module.get() : nullptr;
+  if (m == nullptr) return;
+  m->set_repeat_count(on ? -1 : 0);
+  if (on && (audio_ended_ || in_tail_)) {  // the song already ended: loop it as it would have
+    int order = 0, row = 0;
+    if (song_->restart_order >= 0) {
+      order = song_->restart_order;
+      row = song_->restart_row;
+    } else if (restart_order_ >= 0 && restart_order_ < m->get_num_orders() && restart_row_ >= 0) {
+      order = restart_order_;  // restart unknown: where libopenmpt rewound at the end
+      row = restart_row_;
+    }
+    m->set_position_order_row(order, row);
+    seeked(*m);
+  }
+}
+
+void Player::apply_mute(const std::bitset<kMaxChannels>& mask) {
+  audio_mute_ = mask;
+  if (song_ && song_->module && song_->inter != nullptr) {
+    const int n = std::min(song_->num_channels, kMaxChannels);
+    for (int ch = 0; ch < n; ++ch) song_->inter->set_channel_mute_status(ch, mask[static_cast<std::size_t>(ch)]);
+  }
+}
+
+void Player::apply_state() {
+  audio_paused_ = want_paused_.load(std::memory_order_acquire);
+  const bool loop = want_loop_.load(std::memory_order_acquire);
+  if (loop != audio_loop_) {
     try {
-      switch (c.type) {
-        case CmdType::SetPaused:
-          audio_paused_ = c.flag;
-          break;
-        case CmdType::SeekOrder:
-          if (m != nullptr && c.value >= 0 && c.value < m->get_num_orders()) {
-            m->set_position_order_row(c.value, 0);
-            seeked(*m);
-          }
-          break;
-        case CmdType::SeekSeconds:
-          if (m != nullptr) {
-            const double dur = std::max(0.0, song_->duration_s);
-            const double target = std::clamp(song_pos(*m) + c.seconds, 0.0, dur);
-            m->set_position_seconds(target);
-            seeked(*m);
-          }
-          break;
-        case CmdType::SetLoop:
-          audio_loop_ = c.flag;
-          if (m != nullptr) {
-            m->set_repeat_count(c.flag ? -1 : 0);
-            if (c.flag && (audio_ended_ || in_tail_)) {  // the song already ended: loop it as it would have
-              int order = 0, row = 0;
-              if (song_->restart_order >= 0) {
-                order = song_->restart_order;
-                row = song_->restart_row;
-              } else if (restart_order_ >= 0 && restart_order_ < m->get_num_orders() && restart_row_ >= 0) {
-                order = restart_order_;  // restart unknown: where libopenmpt rewound at the end
-                row = restart_row_;
-              }
-              m->set_position_order_row(order, row);
-              seeked(*m);
-            }
-          }
-          break;
-        case CmdType::SetMuteMask: {
-          audio_mute_ = c.mask;
-          if (m != nullptr && song_->inter != nullptr) {
-            const int n = std::min(song_->num_channels, kMaxChannels);
-            for (int ch = 0; ch < n; ++ch) song_->inter->set_channel_mute_status(ch, c.mask[static_cast<std::size_t>(ch)]);
-          }
-          break;
-        }
-      }
+      apply_loop(loop);
     } catch (const std::exception&) {
-      // libopenmpt rejected the command; ignore it.
+      // libopenmpt rejected it; the flag is kept.
+    }
+  }
+  std::bitset<kMaxChannels> mask;
+  if (read_mute(mask) && mask != audio_mute_) {
+    try {
+      apply_mute(mask);
+    } catch (const std::exception&) {
+    }
+  }
+}
+
+void Player::apply_seek(const Command& c) {
+  if (c.generation != audio_gen_) return;  // issued for a song that was swapped out
+  openmpt::module_ext* m = song_ ? song_->module.get() : nullptr;
+  if (m == nullptr) return;
+  try {
+    if (c.type == CmdType::SeekOrder) {
+      if (c.value >= 0 && c.value < m->get_num_orders()) {
+        m->set_position_order_row(c.value, 0);
+        seeked(*m);
+      }
+    } else {
+      const double dur = std::max(0.0, song_->duration_s);
+      const double target = std::clamp(song_pos(*m) + c.seconds, 0.0, dur);
+      m->set_position_seconds(target);
+      seeked(*m);
+    }
+  } catch (const std::exception&) {
+    // libopenmpt rejected the command; ignore it.
+  }
+}
+
+void Player::drain_commands() {
+  apply_state();
+  Command c;
+  while (commands_.try_pop(c)) apply_seek(c);
+  if (has_pending_.load(std::memory_order_acquire)) {
+    std::unique_lock<std::mutex> lk(pending_mutex_, std::try_to_lock);
+    if (lk.owns_lock() && has_pending_.load(std::memory_order_relaxed)) {
+      const Command p = pending_seek_;
+      has_pending_.store(false, std::memory_order_relaxed);
+      lk.unlock();
+      apply_seek(p);
     }
   }
 }

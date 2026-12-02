@@ -131,14 +131,13 @@ class Player {
   std::shared_ptr<const InstrumentArt> art() const { return art_; }
 
  private:
-  enum class CmdType : std::uint8_t { SetPaused, SeekOrder, SeekSeconds, SetLoop, SetMuteMask };
+  // Only seeks travel through the queue (pause, loop and mute are state).
+  enum class CmdType : std::uint8_t { SeekOrder, SeekSeconds };
   struct Command {
-    CmdType type = CmdType::SetPaused;
+    CmdType type = CmdType::SeekOrder;
     std::uint64_t generation = 0;
-    bool flag = false;
     int value = 0;
     double seconds = 0;
-    std::bitset<kMaxChannels> mask;
   };
   struct EndState {
     std::uint64_t generation = 0;
@@ -155,10 +154,15 @@ class Player {
     int offset = 0;  // frame offset in the buffer
   };
 
-  void push_command(Command c);
-  void push_mute_mask();
+  void push_command(Command c);  // seeks: the queue, or the pending slot when it is full
+  void publish_mute();           // mute_ -> the atomic mask (seqlock)
+  bool read_mute(std::bitset<kMaxChannels>& out) const;  // audio thread; false if a write raced
+  void apply_state();            // audio thread, graph lock held: pause, loop, mute
+  void apply_loop(bool on);      // audio thread, graph lock held
+  void apply_mute(const std::bitset<kMaxChannels>& mask);
   void audio_main();
   void drain_commands();       // audio thread, graph lock held
+  void apply_seek(const Command& c);
   int render(float* out, int frames, Frame& frame, PendingRow* rows, int& nrows);  // returns end offset or -1
   void note_row(int offset, double row_start_raw, PendingRow* rows, int& nrows, int cap);
   bool is_wrap(int order, int row, double row_start_raw) const;  // the jump to (order,row) is the song end
@@ -189,6 +193,22 @@ class Player {
   std::atomic<float> volume_{1.0f};
 
   SpscQueue<Command, kCommandQueueCapacity> commands_;
+
+  // Desired state, written by the UI thread, applied by the audio thread at
+  // the start of each buffer. Never dropped; the latest value wins.
+  static constexpr std::size_t kMuteWords = (static_cast<std::size_t>(kMaxChannels) + 63) / 64;
+  std::atomic<bool> want_paused_{false};
+  std::atomic<bool> want_loop_{false};
+  std::atomic<std::uint32_t> mute_seq_{0};  // odd while the UI thread writes the words
+  std::array<std::atomic<std::uint64_t>, kMuteWords> want_mute_{};
+
+  // The newest seek that did not fit the queue. Once it is set, later seeks
+  // replace it (so seeks stay ordered); the audio thread applies it after
+  // draining the queue. The audio thread only try_locks.
+  std::mutex pending_mutex_;
+  Command pending_seek_;
+  std::atomic<bool> has_pending_{false};
+  std::atomic<std::uint64_t> dropped_{0};  // queue entries that did not fit
 
   // --- guarded by graph_mutex_ (audio thread holds it for one render)
   std::mutex graph_mutex_;

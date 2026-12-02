@@ -760,6 +760,7 @@ void test_swap() {
   CHECK_EQ(s.song_generation, gen2);
   CHECK_EQ(s.volume, 0.3f);
   CHECK(!s.mute[2]);
+  CHECK(s.frame.vu_mono[2] > 0.0f);  // the new song's channel 2 is not muted
   REQUIRE(!s.rows.empty());
   for (const auto& r : s.rows) CHECK_EQ(r.generation, gen2);
   CHECK(s.rows.front().discontinuity);
@@ -1001,6 +1002,99 @@ void test_allocation_at_wrap() {
   check_allocation_at_wrap(restart_song(), 1);  // restarts at 1:0
 }
 
+// --- Commands while the audio thread is stalled -----------------------------
+
+// Pause, loop and mute are state: after more than kCommandQueueCapacity
+// commands during a stall, the audio thread ends up with the UI's last state.
+void test_state_survives_stall() {
+  constexpr int kBurst = static_cast<int>(kCommandQueueCapacity) + 46;  // 302: a 255-command prefix would end paused, the full burst ends playing
+  {
+    Rig rig;
+    rig.player->swap(load(2));
+    rig.step(3);
+    for (int i = 0; i < kBurst; ++i) rig.player->toggle_pause();
+    CHECK(!rig.player->paused());
+    CHECK_EQ(rig.player->snapshot(kFarFuture).dropped_commands, std::uint64_t{0});  // state, not queue entries
+    rig.step(3);  // the buffer in flight, then the state is applied
+    const Snapshot a = rig.player->snapshot(kFarFuture);
+    rig.step(4);
+    const Snapshot b = rig.player->snapshot(kFarFuture);
+    CHECK(!b.paused);
+    CHECK(b.frame.pos_s > a.frame.pos_s);  // still playing: the first 255 toggles alone would pause
+  }
+  {
+    Rig rig;
+    rig.player->swap(load(1));
+    rig.step(3);
+    for (int i = 0; i < kBurst; ++i) {
+      rig.player->set_loop(i % 2 != 0);     // ends on (a 255-command prefix ends off)
+      rig.player->set_mute(0, i % 2 != 0);  // ends muted (prefix: unmuted)
+      rig.player->set_mute(1, i % 2 == 0);  // ends unmuted (prefix: muted)
+    }
+    rig.player->set_mute(2, true);
+    CHECK(rig.player->loop());
+    CHECK_EQ(rig.player->snapshot(kFarFuture).dropped_commands, std::uint64_t{0});
+    std::vector<RowEvent> all;
+    for (int i = 0; i < 100; ++i) {  // ~2 s: a 64-row song of ~0.6 s must wrap
+      rig.step();
+      append(all, rig.player->snapshot(kFarFuture));
+    }
+    CHECK(all.size() > 64);  // looped
+    const Snapshot s = rig.player->snapshot(kFarFuture);
+    REQUIRE(s.has_frame);
+    CHECK(s.mute[0]);
+    CHECK(!s.mute[1]);
+    CHECK_EQ(s.frame.vu_mono[0], 0.0f);  // the audio thread applied the mask
+    CHECK_EQ(s.frame.vu_mono[2], 0.0f);
+    CHECK(s.frame.vu_mono[1] > 0.0f);
+  }
+}
+
+// Seeks keep their order up to the queue capacity, and the newest is never lost.
+void test_seeks_survive_stall() {
+  constexpr int kSeeks = static_cast<int>(kCommandQueueCapacity) + 44;  // 300
+  Rig rig;
+  rig.player->set_loop(true);
+  rig.player->swap(load(4));
+  rig.step(3);
+  CHECK_EQ(rig.player->snapshot(kFarFuture).dropped_commands, std::uint64_t{0});
+  for (int i = 0; i < kSeeks - 1; ++i) rig.player->seek_order(i % 3);
+  rig.player->seek_order(3);  // the newest, issued with the queue full
+  // The queue holds capacity - 1 entries; every further seek was counted.
+  CHECK_EQ(rig.player->snapshot(kFarFuture).dropped_commands,
+           static_cast<std::uint64_t>(kSeeks - (kCommandQueueCapacity - 1)));
+  rig.step(3);
+  const Snapshot s = rig.player->snapshot(kFarFuture);
+  REQUIRE(s.has_frame);
+  CHECK_EQ(s.frame.order, 3);
+
+  // Order within the queue: the last queued seek wins over earlier ones.
+  Rig rig2;
+  rig2.player->set_loop(true);
+  rig2.player->swap(load(4));
+  rig2.step(3);
+  for (int i = 0; i < 10; ++i) rig2.player->seek_order(i % 4);  // last: 1
+  rig2.step(3);
+  CHECK_EQ(rig2.player->snapshot(kFarFuture).frame.order, 1);
+  CHECK_EQ(rig2.player->snapshot(kFarFuture).dropped_commands, std::uint64_t{0});
+
+  // Relative seeks make the apply order observable: FIFO ends near 1.5 s,
+  // LIFO ends at 0 (order 3, then clamped), "newest only" ends near the
+  // current position + 0.5 s.
+  Rig rig3;
+  rig3.player->swap(load(4));
+  rig3.step(3);
+  rig3.player->seek_order(3);
+  rig3.player->seek_seconds(-100.0);
+  for (int i = 0; i < 3; ++i) rig3.player->seek_seconds(0.5);
+  rig3.step(3);
+  const Snapshot s3 = rig3.player->snapshot(kFarFuture);
+  REQUIRE(s3.has_frame);
+  CHECK(s3.frame.pos_s > 1.4);
+  CHECK(s3.frame.pos_s < 1.8);
+  CHECK_EQ(rig3.player->snapshot(kFarFuture).dropped_commands, std::uint64_t{0});
+}
+
 }  // namespace
 
 int main() {
@@ -1024,5 +1118,7 @@ int main() {
   test_render_failure();
   test_no_allocation_device_failure();
   test_allocation_at_wrap();
+  test_state_survives_stall();
+  test_seeks_survive_stall();
   return check::report();
 }

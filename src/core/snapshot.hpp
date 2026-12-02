@@ -65,6 +65,7 @@ struct Snapshot {
   int nch = 0;
   std::array<bool, kMaxChannels> mute{};
   float volume = 1.0f;
+  std::uint64_t dropped_commands = 0;  // seeks that did not fit the command queue (diagnostics only)
 };
 
 }  // namespace modconductor
