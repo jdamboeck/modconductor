@@ -140,13 +140,34 @@ void TextInput::clear() {
 
 void TextInput::draw(CellGrid& g, int x, int y, int w, Rgb fg, Rgb cursorFg, Rgb cursorBg) const {
   if (w <= 0) return;
-  const int offset = std::max(0, cursor_ - (w - 1));
-  // Pass exactly the visible code points so CellGrid::text adds no ellipsis.
-  const std::size_t b = byteOffset(offset), e = byteOffset(offset + w);
+  // Cell widths (wide glyphs take 2), not code points: the cursor column is the width
+  // of the visible text before it, and the cursor glyph must fit whole.
+  auto glyphView = [&](int cp) {
+    const std::size_t a = byteOffset(cp), b = byteOffset(cp + 1);
+    return std::string_view(text_).substr(a, b - a);
+  };
+  const int under_w = cursor_ < length_ ? displayWidth(glyphView(cursor_)) : 0;
+  const int need = std::max(1, under_w);
+  int prefix = 0;  // cells of [offset, cursor_)
+  for (int i = 0; i < cursor_; ++i) prefix += displayWidth(glyphView(i));
+  int offset = 0;
+  while (offset < cursor_ && prefix + need > w) prefix -= displayWidth(glyphView(offset++));
+  // Pass exactly the code points that fit so CellGrid::text adds no ellipsis.
+  int used = 0, end = offset;
+  while (end < length_) {
+    const int gw = displayWidth(glyphView(end));
+    if (used + gw > w) break;
+    used += gw;
+    ++end;
+  }
+  const std::size_t b = byteOffset(offset), e = byteOffset(end);
   g.text(x, y, std::string_view(text_).substr(b, e - b), fg, std::nullopt, w);
-  const int cx = cursor_ - offset;  // 0 <= cx < w
-  const char32_t under = cursor_ < length_ ? g.get(x + cx, y).ch : U' ';
-  g.set(x + cx, y, under, cursorFg, cursorBg);
+  const int cx = std::min(prefix, w - 1);
+  if (under_w > 0 && cx + under_w <= w) {
+    g.text(x + cx, y, glyphView(cursor_), cursorFg, cursorBg, under_w);
+  } else {
+    g.set(x + cx, y, U' ', cursorFg, cursorBg);
+  }
 }
 
 }  // namespace modconductor::ui

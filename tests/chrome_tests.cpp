@@ -326,7 +326,18 @@ void hintTests() {
       check::record(end <= W - 3, "hint inside the row", __FILE__, __LINE__, "W=" + std::to_string(W));
       prevEnd = end;
     }
-    if (!plan.hints.empty() && plan.hints.front().hint.key == "space") CHECK(plan.hints.front().x == 1);
+    // `space play` is first whenever it fits. When the label (or the row end) leaves no
+    // room for it, the skip-and-continue rule places the next pair that fits (DEVIATIONS D2).
+    if (!plan.hints.empty()) {
+      if (plan.hints.front().hint.key == "space") {
+        CHECK(plan.hints.front().x == 1);
+      } else {
+        const int spaceEnd = 1 + displayWidth("space") + 1 + displayWidth("play");
+        const int lim = plan.labelX >= 0 ? plan.labelX - 2 : W - 3;
+        check::record(spaceEnd > lim, "space play first whenever it fits", __FILE__, __LINE__,
+                      "W=" + std::to_string(W));
+      }
+    }
     CellGrid g(W, 1);
     drawHintRow(g, 0, label, kReferenceHints);  // no crash at any width
     if (plan.labelX >= 0) CHECK(row(g, 0, plan.labelX, W - 2) == decode(label));
