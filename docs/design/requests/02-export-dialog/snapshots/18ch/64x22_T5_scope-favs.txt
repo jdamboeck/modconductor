@@ -1,0 +1,22 @@
+ modconductor  Cydonian Sky · dubmood · FastTracker…  [ || ]    
+┌┌─ Export ─────────────────────────────────────────────── x ─┐┐
+││ format    (o) WAV   ( ) FLAC   ( ) MP3                     ││
+││ names     {source name} .wav   one file per song           ││
+││ folder    ~/music/wav/                        [ change ]   ││
+││ effects   [x] apply effects  as heard: master + 2 group c… ││
+││>songs     ( ) current 1   ( ) selected 1                   ││
+││           (o) favourites 3                                 ││
+││                                                            ││
+││                                                            ││
+││                                                            ││
+││                                                            ││
+││                                                            ││
+││                                                            ││
+││                                                            ││
+││                                                            ││
+││                                                            ││
+││                                     [ Export ]   [ Close ] ││
+│└────────────────────────────────────────────────────────────┘│
+└────────────────────────────┘└───────────────────▲────────────┘
+ 1:06  ╵━━╵━━━╵━━╵━━━╵━━┃█──╵──╵───╵──╵───╵──╵──╵───╵──╵  3:00  
+ tab next field   ←→ choose   enter export  T5 · no instruments 

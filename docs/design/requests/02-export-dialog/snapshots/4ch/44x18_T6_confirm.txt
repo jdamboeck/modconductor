@@ -1,0 +1,18 @@
+ modconductor  Cydonian Sky · d…  [ || ]    
+┌─ Playlist ────────────────── 18 modules ─┐
+│┌─ File exists ────────────────────── x ─┐│
+││ cydonian_sky.wav already exists in     ││
+││ ~/music/wav/                           ││
+││                                        ││
+││ Overwrite it, keep both (new file get… ││
+││ this song. In a queue the choice can … ││
+││                                        ││
+││ [ ] same choice for the rest of the q… ││
+││                                        ││
+││                                        ││
+││                                        ││
+││ [ o Overwrite ] [ k Keep both ] [ s Skip 
+│└────────────────────────────────────────┘│
+└──────────────────────────────────────────┘
+ 1:19  ╵╵━╵━╵━╵━╵┃█╵─╵─╵─╵╵─╵─╵─╵─╵─  3:24  
+ o overwrite    T6 · playlist + now playing 

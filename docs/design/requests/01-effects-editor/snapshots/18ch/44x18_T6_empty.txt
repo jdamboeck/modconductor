@@ -1,0 +1,18 @@
+ modconductor  Cydonian Sky · d…  [ || ]    
+┌─ Effects ────────────────────────────────┐
+│ target  [ master ] ██ [ 1-3 · 3 ch ] ‹ › │
+│ IN ──> ┌╌╌╌╌╌╌╌╌╌╌╌╌╌╌┐                  │
+│        ╎ + add pedal  ╎ ──> OUT          │
+│        └╌╌╌╌╌╌╌╌╌╌╌╌╌╌┘                  │
+│                                          │
+│ No pedals on 1-3 yet. Press a or click … │
+└─This chain processes 1-3 · 3 ch before …─┘
+│ Cydonian Sky                             │
+│ dubmood · xm · 18 ch · 125 bpm           │
+│ ━━━━━━━━━━━━━━────────────────────────── │
+│ 1:06 / 3:00                    ord 07/16 │
+│                                          │
+│ f fav · d delete · ↑↓ move               │
+└──────────────────────────────────────────┘
+ 1:06  ╵━╵━╵━╵━╵━█─╵─╵─╵─╵─╵─╵─╵─╵─╵  3:00  
+ esc close      T6 · playlist + now playing 

@@ -1,0 +1,18 @@
+ modconductor  Cydonian Sky · d…  [ || ]    
+┌┌─ Export ─────────────────────────── x ─┐┐
+││ format                                 ││
+││ (o) WAV   ( ) FLAC   ( ) MP3           ││
+││ file                                   ││
+││  cydonian_sky                    .wav  ││
+││ folder                                 ││
+││ ~/music/mods/xm/          [ change ]   ││
+││ [x] apply effects  as heard: master +… ││
+││ songs                                  ││
+││ (o) current 1   ( ) selected 1         ││
+││ ( ) favourites 3                       ││
+││                                        ││
+││                 [ Export ]   [ Close ] ││
+│└────────────────────────────────────────┘│
+└──────────────────────────────────────────┘
+ 1:06  ╵━╵━╵━╵━╵━█─╵─╵─╵─╵─╵─╵─╵─╵─╵  3:00  
+ ←→ choose      T6 · playlist + now playing 

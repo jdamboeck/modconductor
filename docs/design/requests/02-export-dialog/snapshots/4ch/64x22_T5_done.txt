@@ -1,0 +1,22 @@
+ modconductor  Cydonian Sky · dubmood · FastTracker…  [ || ]    
+┌─ Playlist ──── 18 modules ─┐┌─ Song map ─────────────────────┐
+│  all 18   * favs 3         ││     ‹ 04  05  06  07  08  09 › │
+│┌─ Export finished ────────────────────────────────────── x ─┐│
+││ 2 written   0 failed   1 cancelled                  14.8 s ││
+││ to ~/music/wav/                                            ││
+││                                                            ││
+││ + cydonian_sky.wav                                 written ││
+││ - elysium.wav                           cancelled, deleted ││
+││ + second_reality.wav                               written ││
+││                                                            ││
+││                                                            ││
+││                                                            ││
+││                                                            ││
+││                                                            ││
+││ [ Close ] [ New export ]                                   ││
+│└────────────────────────────────────────────────────────────┘│
+│                            ││       ███ ▆▆▆ ███ ███ ███ ███  │
+│ f fav · d delete · ↑↓ move ││       ███ ███ ███ ███ ███ ███  │
+└────────────────────────────┘└───────────────────▲────────────┘
+ 1:19  ╵━━╵━━╵━━╵━━╵━━╵━━█──╵──╵──╵──╵──╵──╵──╵──╵──╵───  3:24  
+ enter close   n new export   esc close     T5 · no instruments 

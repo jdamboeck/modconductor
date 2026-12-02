@@ -1,0 +1,32 @@
+ modconductor  Cydonian Sky · dubmood · FastTracker v2.00 · xm · 4 ch · 8 ins · 12 …  [ || ]    
+┌─ Playlist ──────── 18 modules ─┐┌─ Song map ─────────────────────────────────────────────────┐
+│  all 18   * favs 3             ││       01  02  03  04  05  06  07  08  09  10  11  12  13 › │
+│────────────────────────────────││                       ▄   ▄   ▄   ▄   ▄   ▄   ▄   ▄   ▄    │
+│ XM ·2        ┌─ Export ─────────────────────────────────────────────────── x ─┐ █▂▂ █▂▂ █▂▂  │
+│ > Cydonian Sk│                                                                │ ███ ███ ███  │
+│   dubmood · x│ format    (o) WAV   ( ) FLAC   ( ) MP3                         │ ▄▄▄ ▄▄▄ ▄▄▄  │
+│   Songs from │           48 kHz · 16-bit · stereo   MP3 not in this build (n… │ ███ ███ ███  │
+│   xm · 4ch   │                                                                │ ███ ███ ███  │
+│ MOD ·9       │ names     {source name} .wav   one file per song               │ ▄   ▄   ▄    │
+│   space_debri│                                                                │ █   █   █    │
+│   Captain    │ folder    ~/music/wav/                            [ change ]   │ █·· █·· █··  │
+│   Elysium    │           ( ) next to the song   (o) last used   ( ) ~/exports │ ▄▄▄ ▄▄▄ ▄▄▄  │
+│   Jester     │                                                                │ ███ ███ ███  │
+│   Stardust Me│ effects   [x] apply effects  as heard: master + 2 group chains │ ███ ███ ███  │
+│   Jester     │                                                                │              │
+│   Hybrid Song│>songs     ( ) current 1   ( ) selected 1   (o) favourites 3    │              │
+│   Jester     │           3 files, one after another: cydonian_sky.wav, elysi… │              │
+│   Guitar Slin│                                                                │──────────────┘
+│   Jogeir Lilj│                                                                │──── compact ─┐
+│   Klisje paa │                                                                │       ██░░░░ │
+│──────────────│                                                                │       █░░░░░ │
+│ NOW PLAYING  │                                                                │       ███░░░ │
+│ Cydonian Sky │                                                                │       ░░░░░░ │
+│ dubmood · xm │                                                                │       ░░░░░░ │
+│ ━━━━━━━━━━━──│ x export · runs in the background       [ Export ]   [ Close ] │       ░░░░░░ │
+│ 1:19 / 3:24  └────────────────────────────────────────────────────────────────┘       ░░░░░░ │
+│                                ││ 08 ▁▇▆▅▄▃ (unnamed)                                 ░░░░░░ │
+│ f fav · d delete · ↑↓ move     ││                                                            │
+└────────────────────────────────┘└────────────────────────────────────────────────────────────┘
+ 1:19  ╵━━━━╵━━━━╵━━━━╵━━━━╵━━━━╵━━━━┃█───╵────╵────╵────╵────╵────╵────╵────╵────╵─────  3:24  
+ tab next field   ←→ choose   enter export   esc close                     T4 · no stereo stage 

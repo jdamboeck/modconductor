@@ -1,0 +1,22 @@
+ modconductor  Cydonian Sky · dubmood · FastTracker…  [ || ]    
+┌─ Playlist ──── 18 modules ─┐┌─ Song map ─────────────────────┐
+│  all 18   * favs 3         ││     ‹ 04  05  06  07  08  09 › │
+│────────────────────────────││ ch01  ··· █▓▓ █▓▓ █▓▓ █▓▓ █▓▓  │
+│ XM ·2                     ▲││ ch02~ ▒·· ▒·· ███ ███ ███ ▒··  │
+│ > Cydonian Sky      * x   █││ ch03~ █·· █·· █·· █·· █·· █··  │
+│   dubmood · xm      3:24  █││ ch04  ███ ▓▓▓ ███ ███ ███ ███  │
+│   Songs from the s… * x   ││└───────────────────▲────────────┘
+│   xm · 4ch          3:41  ││┌─ Effects ──────────────────────┐
+│ MOD ·9                    │││ target  [ master ] ██ [ ch02 ] │
+│   space_debris      * x   ▼││                                │
+│────────────────────────────││ in  1 bass boost on ─> +       │
+│ NOW PLAYING  ~ master fx 1 ││                                │
+│ Cydonian Sky               ││ gain      ━█┆───     4.5 dB[0] │
+│ dubmood · xm · 4 ch · 125… ││ frequency ━█────     100 Hz    │
+│ ━━━━━━━━━━──────────────── ││                                │
+│ 1:19 / 3:24      ord 07/16 ││                                │
+│                            ││                                │
+│ f fav · d delete · ↑↓ move ││ ch02 > bass boost > master     │
+└────────────────────────────┘└────────────────────────────────┘
+ 1:19  ╵━━╵━━╵━━╵━━╵━━╵━━█──╵──╵──╵──╵──╵──╵──╵──╵──╵───  3:24  
+ esc close   tab focus   ↑↓ target row      T5 · no instruments 

@@ -1,0 +1,18 @@
+ modconductor  Cydonian Sky · d…  [ || ]    
+┌┌─ Export finished ────────────────── x ─┐┐
+││ 2 written   0 failed   1 cancell14.8 s ││
+││ to ~/music/wav/                        ││
+││                                        ││
+││ + cydonian_sky.wav             written ││
+││ - elysium.wav       cancelled, deleted ││
+││ + second_reality.wav           written ││
+││                                        ││
+││                                        ││
+││                                        ││
+││                                        ││
+││                                        ││
+││ [ Close ] [ New export ]               ││
+│└────────────────────────────────────────┘│
+└──────────────────────────────────────────┘
+ 1:06  ╵━╵━╵━╵━╵━█─╵─╵─╵─╵─╵─╵─╵─╵─╵  3:00  
+ enter close    T6 · playlist + now playing 
