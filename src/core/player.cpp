@@ -592,11 +592,17 @@ void Player::audio_main() {
         device_failed_.store(true, std::memory_order_release);
         next_recover_ = opts_.clock() + seconds(opts_.recover_interval_s);
       }
-      if (!wrote) std::this_thread::sleep_for(seconds(buffer_s));  // device failed: do not spin
+      if (!wrote) {
+        // This buffer was never heard: do not publish its frame or rows.
+        have_frame = false;
+        nrows = 0;
+        std::this_thread::sleep_for(seconds(buffer_s));  // device failed: do not spin
+      }
     }
     if (device_down_ && opts_.clock() >= next_recover_) {
       if (out_->recover()) {
         device_down_ = false;
+        latency_s_ = out_->latency_s();  // the reopened device may differ
         device_failed_.store(false, std::memory_order_release);
       } else {
         next_recover_ = opts_.clock() + seconds(opts_.recover_interval_s);
