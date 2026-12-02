@@ -4,6 +4,7 @@ add_library(modconductor_ui STATIC
     cell_grid.cpp
     text_fmt.cpp
     grid_node.cpp
+    palette.cpp
     # end 1.1
     # 1.2: computeLayout port
     layout.cpp
