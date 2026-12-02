@@ -1001,6 +1001,85 @@ void test_allocation_at_wrap() {
   check_allocation_at_wrap(restart_song(), 1);  // restarts at 1:0
 }
 
+// --- Commands while the audio thread is stalled -----------------------------
+
+// Pause, loop and mute are state: after more than kCommandQueueCapacity
+// commands during a stall, the audio thread ends up with the UI's last state.
+void test_state_survives_stall() {
+  constexpr int kBurst = static_cast<int>(kCommandQueueCapacity) + 45;  // 301: odd, ends "on"
+  {
+    Rig rig;
+    rig.player->swap(load(2));
+    rig.step(3);
+    for (int i = 0; i < kBurst; ++i) rig.player->toggle_pause();
+    CHECK(rig.player->paused());
+    CHECK_EQ(rig.player->snapshot(kFarFuture).dropped_commands, std::uint64_t{0});  // state, not queue entries
+    rig.step(3);  // the buffer in flight, then the state is applied
+    const Snapshot a = rig.player->snapshot(kFarFuture);
+    rig.step(4);
+    const Snapshot b = rig.player->snapshot(kFarFuture);
+    CHECK(b.paused);
+    CHECK_EQ(a.frame.pos_s, b.frame.pos_s);
+    const auto buf = rig.out->last_buffer();
+    CHECK(std::all_of(buf.begin(), buf.end(), [](float v) { return v == 0.0f; }));
+  }
+  {
+    Rig rig;
+    rig.player->swap(load(1));
+    rig.step(3);
+    for (int i = 0; i < kBurst; ++i) {
+      rig.player->set_loop(i % 2 == 0);     // ends on
+      rig.player->set_mute(0, i % 2 == 0);  // ends muted
+      rig.player->set_mute(1, i % 2 != 0);  // ends unmuted
+    }
+    rig.player->set_mute(2, true);
+    CHECK(rig.player->loop());
+    CHECK_EQ(rig.player->snapshot(kFarFuture).dropped_commands, std::uint64_t{0});
+    std::vector<RowEvent> all;
+    for (int i = 0; i < 100; ++i) {  // ~2 s: a 64-row song of ~0.6 s must wrap
+      rig.step();
+      append(all, rig.player->snapshot(kFarFuture));
+    }
+    CHECK(all.size() > 64);  // looped
+    const Snapshot s = rig.player->snapshot(kFarFuture);
+    REQUIRE(s.has_frame);
+    CHECK(s.mute[0]);
+    CHECK(!s.mute[1]);
+    CHECK_EQ(s.frame.vu_mono[0], 0.0f);  // the audio thread applied the mask
+    CHECK_EQ(s.frame.vu_mono[2], 0.0f);
+    CHECK(s.frame.vu_mono[1] > 0.0f);
+  }
+}
+
+// Seeks keep their order up to the queue capacity, and the newest is never lost.
+void test_seeks_survive_stall() {
+  constexpr int kSeeks = static_cast<int>(kCommandQueueCapacity) + 44;  // 300
+  Rig rig;
+  rig.player->set_loop(true);
+  rig.player->swap(load(4));
+  rig.step(3);
+  CHECK_EQ(rig.player->snapshot(kFarFuture).dropped_commands, std::uint64_t{0});
+  for (int i = 0; i < kSeeks - 1; ++i) rig.player->seek_order(i % 3);
+  rig.player->seek_order(3);  // the newest, issued with the queue full
+  // The queue holds capacity - 1 entries; every further seek was counted.
+  CHECK_EQ(rig.player->snapshot(kFarFuture).dropped_commands,
+           static_cast<std::uint64_t>(kSeeks - (kCommandQueueCapacity - 1)));
+  rig.step(3);
+  const Snapshot s = rig.player->snapshot(kFarFuture);
+  REQUIRE(s.has_frame);
+  CHECK_EQ(s.frame.order, 3);
+
+  // Order within the queue: the last queued seek wins over earlier ones.
+  Rig rig2;
+  rig2.player->set_loop(true);
+  rig2.player->swap(load(4));
+  rig2.step(3);
+  for (int i = 0; i < 10; ++i) rig2.player->seek_order(i % 4);  // last: 1
+  rig2.step(3);
+  CHECK_EQ(rig2.player->snapshot(kFarFuture).frame.order, 1);
+  CHECK_EQ(rig2.player->snapshot(kFarFuture).dropped_commands, std::uint64_t{0});
+}
+
 }  // namespace
 
 int main() {
@@ -1024,5 +1103,7 @@ int main() {
   test_render_failure();
   test_no_allocation_device_failure();
   test_allocation_at_wrap();
+  test_state_survives_stall();
+  test_seeks_survive_stall();
   return check::report();
 }
