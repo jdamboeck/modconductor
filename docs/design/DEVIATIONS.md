@@ -84,13 +84,18 @@ panel, and the row is crowded. They are listed in D7.
 
 | Id | Handoff says | modconductor does | Why | Golden impact |
 |----|--------------|-------------------|-----|---------------|
-| D29 | The now-playing card reads `dubmood · xm · 18 ch · 125 bpm` | The artist comes only from the module's metadata (`get_metadata("artist")`). XM and MOD have no artist field, so for them the card shows `xm · 18 ch · 125 bpm`, and the playlist line 2 and the header show no artist either. No fallback is guessed (maintainer decision, #77) | Formats without an artist field | the golden harness masks the card's artist cells instead of injecting an artist (#77); the seed playlist keeps its fixture artists |
+| D29 | The now-playing card reads `dubmood · xm · 18 ch · 125 bpm` | The artist comes only from the module's metadata (`get_metadata("artist")`). XM and MOD have no artist field, so for them the card shows `xm · 18 ch · 125 bpm`, and the playlist line 2 and the header show no artist either. No fallback is guessed (maintainer decision, #77) | Formats without an artist field | mask LA1: the card meta line is masked and checked structurally (`checkCardMetaLine`) instead of injecting an artist (#77); the seed playlist keeps its fixture artists |
 
 ## 3. Golden masks
 
-The golden harness (`tests/golden/masks.cpp`, table `masks()`) compares everything
-except these rectangles. Coordinates are in cells; `W` and `H` are the screen size;
-`len(tierLabel)` is the display width of e.g. `T4 · no stereo stage`.
+The golden harness (`tests/golden/masks.cpp`, table `masks()`) compares every region
+at all 7 sizes for 4ch and 18ch, except these rectangles. This section is the same
+table. Coordinates are in cells, relative to the region's bounds (the whole screen for
+chrome); `W` and `H` are the screen size; `len(tierLabel)` is the display width of e.g.
+`T4 · no stereo stage`. A negative `x` or `y` counts from the right or bottom edge; a
+negative `w` or `h` stops that many cells before the right or bottom edge.
+
+### 3.1 Chrome
 
 | Id | Region | Where | Sizes | Why |
 |----|--------|-------|-------|-----|
@@ -110,12 +115,34 @@ The MD2 widths are `16, 44, 75, 106, 124, 142, 170` for T6 to T0:
 | 160x48 | T1 | 160 | `[0, 84)` | `[0, 142)` |
 | 180x54 | T0 | 180 | `[0, 104)` | `[0, 170)` |
 
-**Live-value masks.** Live values (notes, meters, times, event-log lines) differ in
-the real app. The harness on `main` masks only the three rectangles above; the
-panel regions are compared as far as their status in `regionStatus()` says (a
-region in the `stub` state compares only its frame). Issue 6.2 flips the panel
-regions to compared and adds or narrows live masks; the maintainer copies them into
-this table when that lands.
+### 3.2 Panels (live values and D29)
+
+| Id | Region | Where | Variant, sizes | Why |
+|----|--------|-------|----------------|-----|
+| LP1 | playlist | `{x: W_box-8, y: 5, w: 4, h: 1}`: the playing entry's length | both, all 7 | the seed says `3:00`, the real song is longer (live) |
+| LA1 | now_playing | `{x: 2, y: 3, w: -2, h: 1}`: the card meta line | both, all 7 | D29: no artist for XM, so the text shifts left and a prefix mask cannot keep the rest aligned. `checkCardMetaLine` compares the line instead: the snapshot line without `dubmood · ` must equal the render (a prefix match when the snapshot is cut with `…`) |
+| LC1 | now_playing | `{x: 1, y: 4, w: -1, h: 1}`: progress bar fill | both, all 7 | live position, real length |
+| LC2 | now_playing | `{x: 2, y: 5, w: 11, h: 1}`: elapsed / total time | both, all 7 | live |
+| LC3 | now_playing | 4ch: `{x: 7, y: 6, w: 20, h: 4}` meter bars and `{x: 29, y: 6, w: 3, h: 4}` meter notes; 18ch: `{x: 1, y: 6, w: -1, h: 2}` strip peaks and bars | T2, T1, T0 (meters exist from 32 playlist rows) | live levels and notes |
+| LI1 | instruments | the meter fill column `{x: -8, w: 6}`, clamped to the box interior. Compact: `y: 1, h: 8` (the 8 instrument rows). Card mode: one row per card, `y: 1 + 3n` for n = 0..7, `h: 1` (the name row) | both, all 7. Card mode at 180x54 (both) and 160x48 (18ch) | live meters; the other lines of a card (sparkline, `N smp`, channels, hits) are compared |
+| LS1 | stage | `{x: 1, y: 1, w: -1, h: -4}` (4ch) or `h: -5` (18ch): the bars | both, all 7 | live pan and level |
+| LS2 | stage | `{x: 1, y: -3, w: -1, h: 2}` (4ch) or `{y: -4, h: 3}` (18ch): the labels below the axis | both, all 7 | live pan; the axis row (`L`, `┼`, `R`) is compared |
+| LH2 | harmony | `{x: 1, y: -5, w: -1, h: 3}`: the pitch-class bars | both, all 7 | live notes; the `C  C# D ...` row, the chord glyph and the chord line are compared (the timeline replay makes them deterministic) |
+| LP3 | pulse | the drum cells `{x: 5 + 8d, y: 10, w: 2, h: 1}`, d = 0..2 (4ch) or 0..3 (18ch) | both, T1 and T0 (the drum label row exists from T1) | live `instLevel`; the labels `05 06 07 08` are compared |
+| LL1 | log | `{x: 1, y: 1, w: -1, h: -1}`: the entries | both, all 7 | the harness replays the timeline, which differs from the reference simulation in times and in which effects fire; the title and the right label are compared |
+
+The golden render also uses a LiveTracker that has heard every row of the timeline up
+to order 07 row 0B, so Harmony, Stage and the log have real content.
+
+### 3.3 Colour checks
+
+The static colour spot checks use palette tokens, never the `.ans` files: box borders
+`line` (the focused Playlist box `acc`), panel titles `acc`, top-border right labels
+`dim`, header row background `head`. The header check skips the brand chip: the
+leading run of `acc` background on row 0 (the 14 cells of ` modconductor `, D1). The
+chip has the `acc` background by design, and its width differs from the reference
+brand. `(unnamed)` in the Instruments box must be `mix(pal::dim, pal::faint, 0.65)`
+(D27).
 
 `chrome_tests` checks the chrome rows independently of the song: with the reference
 brand ` cli-mod ` and the reference hint list it reproduces row 0 and row H-1 of all

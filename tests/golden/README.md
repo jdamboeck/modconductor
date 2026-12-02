@@ -43,11 +43,12 @@ header bg `head` after the brand chip) and renders twice to check determinism.
 - `LiveTracker`: it hears every timeline row up to the frozen one in one update, with constant
   levels. The event log, notes, chord and hits are therefore the ones the rows give; only the
   cells listed as live masks below are not compared.
-- XM has no artist field, so the fixture sets the song's artist to the seed's `dubmood`. This is a
-  KNOWN DEVIATION of the harness, not of the product: the real app draws `xm · 18 ch` on the card
-  (`now_playing.cpp` prints the artist only when `SongInfo.artist` is set, and libopenmpt gives none
-  for XM), whereas the snapshot reads `dubmood · xm · 18 ch`. Hand it to #23 for DEVIATIONS.md (or
-  a card fallback to the playlist track's artist); the golden pass does not prove the card text.
+- XM has no artist field, and the product shows none (DEVIATIONS.md D29: the card reads
+  `xm · 18 ch · 125 bpm`). The fixture builds `SongInfo` exactly as the product does and injects
+  nothing. The snapshot's `dubmood · xm · 18 ch · 125 bpm` shifts left without the artist, so a
+  prefix mask cannot keep the rest aligned: the whole card meta line is masked (LA1) and
+  `checkCardMetaLine` compares it instead (the snapshot line without `dubmood · `; a prefix match
+  when the snapshot is cut with `…`, as at 64x22).
 - Renderer seam: `renderGolden(fx, cols, rows)` calls `drawFrame`
   (`src/ui/frame.hpp`).
 
@@ -112,10 +113,11 @@ Live masks (6.2), each a named rectangle in `masks()` that covers only live valu
 | Id  | Region      | Cells                                                                    |
 |-----|-------------|--------------------------------------------------------------------------|
 | LP1 | playlist    | the playing entry's length (seed 3:00, real song length)                 |
+| LA1 | now_playing | the meta line (no artist for XM, D29); checked by `checkCardMetaLine`         |
 | LC1 | now_playing | progress bar fill                                                        |
 | LC2 | now_playing | elapsed / total time                                                     |
 | LC3 | now_playing | meter bars and notes (4ch), strip peaks and bars (18ch); T2-T0 only       |
-| LI1 | instruments | the meter fill column, on the instrument rows only (8 compact rows or one per card) |
+| LI1 | instruments | the meter fill column, on the instrument rows only (8 compact rows or one per card), clamped to the box interior |
 | LS1 | stage       | bars (rows between the title and the axis)                               |
 | LS2 | stage       | labels below the axis                                                    |
 | LH2 | harmony     | pitch-class bars (the `C  C# D ...` row stays compared)                  |

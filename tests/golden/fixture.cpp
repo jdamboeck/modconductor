@@ -141,16 +141,9 @@ Fixture makeFixture(const std::vector<std::byte>& song, const std::string& varia
   openmpt::module mod(song.data(), song.size(), log);
   SongInfoOptions opt;
   if (variant == "4ch") opt.channel_pick = kChannelPick;
-  {
-    // KNOWN HARNESS DEVIATION (README "Fixture"; hand to #23 for DEVIATIONS.md): XM has no artist field, so the product's now
-    // playing card shows `xm · 18 ch` while the snapshot shows `dubmood · xm · 18 ch`. The card
-    // cannot fall back to the playlist track as the header does: the seed track's artist is the
-    // playlist line 2 ("dubmood · xm"), which the playlist snapshot needs verbatim. So the fixture
-    // supplies the artist the way a library would (a copy; SongInfo is otherwise immutable).
-    auto info = std::make_shared<SongInfo>(*build_song_info(mod, fx.art.get(), opt));
-    if (info->artist.empty()) info->artist = "dubmood";
-    fx.info = std::move(info);
-  }
+  // SongInfo exactly as the product builds it. XM has no artist field, so the card shows no artist
+  // (D29); the golden card meta line is masked (LA1) and checked instead of injecting `dubmood`.
+  fx.info = build_song_info(mod, fx.art.get(), opt);
 
   fx.session = seedSession();
   ui::FrameModel& m = fx.model;

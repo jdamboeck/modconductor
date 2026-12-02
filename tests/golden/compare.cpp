@@ -194,6 +194,23 @@ bool CaseResult::ok() const {
                      [](const RegionResult& r) { return r.outcome != RegionResult::Outcome::Fail; });
 }
 
+std::string checkCardMetaLine(std::u32string_view want, std::u32string_view got) {
+  const auto trim = [](std::u32string_view v) {
+    while (!v.empty() && v.front() == U' ') v.remove_prefix(1);
+    while (!v.empty() && v.back() == U' ') v.remove_suffix(1);
+    return std::u32string(v);
+  };
+  std::u32string w = trim(want);
+  const std::u32string g = trim(got);
+  const std::u32string artist = U"dubmood · ";  // the snapshot's artist; the real app shows none for XM (D29)
+  if (w.compare(0, artist.size(), artist) == 0) w.erase(0, artist.size());
+  const bool cut = !w.empty() && w.back() == U'…';
+  if (cut) w.pop_back();
+  const bool ok = cut ? g.compare(0, w.size(), w) == 0 : g == w;
+  if (ok) return {};
+  return "card meta line: expected '" + encodeLine(w) + (cut ? "…" : "") + "' got '" + encodeLine(g) + "'";
+}
+
 std::string formatMismatch(const std::string& variant, int cols, int rows, int x, int y, char32_t want,
                            char32_t got) {
   return variant + "/" + sizeName(cols, rows) + " row " + std::to_string(y) + " col " + std::to_string(x) +

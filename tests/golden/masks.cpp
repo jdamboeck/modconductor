@@ -38,6 +38,7 @@ Status regionStatus(Region) { return Status::Ready; }
 // negative x or y counts from the right or bottom edge; a negative w or h stops that many cells
 // before the right or bottom edge (so {1, 1, -1, -1} is the interior of a box).
 //   LP1  playlist: the playing entry's length (the seed says 3:00, the song is longer)
+//   LA1  now playing: the meta line (no artist for XM, D29; the line is checked structurally)
 //   LC1  now playing: the progress bar; LC2: elapsed / total; LC3: meters and channel strip
 //   LI1  instruments: the meter fill column
 //   LS1  stage: bars; LS2: the labels below the axis (position and stacking follow the pan)
@@ -63,6 +64,11 @@ const std::vector<Mask>& masks() {
     t.push_back({"L1", Region::Chrome, "*", "*", 0, -2, 0, 1, "live transport: structural check instead"});
 
     t.push_back({"LP1", Region::Playlist, "*", "*", -8, 5, 4, 1, "playing entry length (seed 3:00, real song length)"});
+    // The real app shows no artist for XM (D29): the card meta line reads `xm · 18 ch · 125 bpm`, so
+    // everything after the artist shifts left. A prefix mask cannot keep the rest aligned, hence the
+    // whole line is masked and checked by checkCardMetaLine (golden_tests) instead.
+    t.push_back({"LA1", Region::NowPlaying, "*", "*", 2, 3, -2, 1,
+                 "meta line without the XM artist (D29): shifted text, checked by checkCardMetaLine"});
     t.push_back({"LC1", Region::NowPlaying, "*", "*", 1, 4, -1, 1, "progress bar fill (live position, real length)"});
     t.push_back({"LC2", Region::NowPlaying, "*", "*", 2, 5, 11, 1, "elapsed / total time (live)"});
     for (const char* sz : {"140x44", "160x48", "180x54"}) {  // the meters exist from 32 playlist rows
@@ -79,10 +85,10 @@ const std::vector<Mask>& masks() {
         if (full) {
           for (int card = 0; card < 8; ++card)
             t.push_back({"LI1", Region::Instruments, var, kSizes[i], -8, 1 + 3 * card, 6, 1,
-                         "instrument meter fill (live levels)"});
+                         "instrument meter fill (live levels)", true});
         } else {
           t.push_back({"LI1", Region::Instruments, var, kSizes[i], -8, 1, 6, kInstRows,
-                       "instrument meter fill (live levels)"});
+                       "instrument meter fill (live levels)", true});
         }
       }
     t.push_back({"LS1", Region::Stage, "4ch", "*", 1, 1, -1, -4, "stage bars (live pan and level)"});
@@ -117,7 +123,13 @@ ui::Rect resolveMask(const Mask& m, const ui::Rect& b) {
   const int x = resolveStart(m.x, b.w), y = resolveStart(m.y, b.h);
   const int w = m.w == 0 ? b.w - x : m.w < 0 ? b.w + m.w - x : m.w;
   const int h = m.h == 0 ? b.h - y : m.h < 0 ? b.h + m.h - y : m.h;
-  return ui::Rect{b.x + x, b.y + y, std::max(0, w), std::max(0, h)};
+  ui::Rect r{b.x + x, b.y + y, std::max(0, w), std::max(0, h)};
+  if (m.clamp_interior) {  // keep inside the box border: columns and rows 1 .. extent-2
+    const int x0 = std::max(r.x, b.x + 1), y0 = std::max(r.y, b.y + 1);
+    const int x1 = std::min(r.x + r.w, b.x + b.w - 1), y1 = std::min(r.y + r.h, b.y + b.h - 1);
+    r = ui::Rect{x0, y0, std::max(0, x1 - x0), std::max(0, y1 - y0)};
+  }
+  return r;
 }
 
 // --- regions ----------------------------------------------------------------

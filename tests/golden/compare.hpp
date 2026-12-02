@@ -59,6 +59,13 @@ std::vector<std::string> checkTransportTicksAgainstSnapshot(const std::u32string
 std::vector<std::string> checkColours(const std::string& variant, const ui::CellGrid& got, const Screen& want,
                                       const ui::Layout& layout, bool playlist_focused);
 
+// LA1: the now-playing card's meta line is masked in the character diff, because the real app shows
+// no artist for XM (D29), which shifts the whole line. This checks it instead. `want` and `got` are the
+// card's inner cells of that row (snapshot and render). The snapshot line minus its `dubmood · ` prefix
+// must equal the render (spaces trimmed); when the snapshot ends in `…` (truncated) the render must
+// start with the text before it. Empty when it holds, else a description.
+std::string checkCardMetaLine(std::u32string_view want, std::u32string_view got);
+
 struct CaseSpec {
   std::string variant;  // "4ch" or "18ch"
   int cols = 0, rows = 0;

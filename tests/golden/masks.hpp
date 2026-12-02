@@ -47,6 +47,8 @@ struct Mask {
   const char* size;
   int x, y, w, h;
   const char* reason;
+  // true: the resolved rectangle is clamped to the box interior (never covers the border).
+  bool clamp_interior = false;
 };
 
 const std::vector<Mask>& masks();
