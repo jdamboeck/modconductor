@@ -10,19 +10,12 @@
 
 #include "core/cli_args.hpp"
 #include "core/library.hpp"
+#include "ui/cell_grid.hpp"
 #include "ui/palette.hpp"
 #include "ui/text_fmt.hpp"
 
 namespace modconductor::ui {
 namespace {
-
-int cps(std::string_view s) {
-  int n = 0;
-  for (unsigned char c : s) {
-    if ((c & 0xC0) != 0x80) ++n;
-  }
-  return n;
-}
 
 bool finitePos(double v) { return std::isfinite(v) && v > 0; }
 
@@ -35,9 +28,10 @@ struct HeaderInfo {
 };
 
 // SongInfo and Track strings come from module metadata or file names and may
-// hold control bytes (ESC, newline) or invalid UTF-8; the grid would emit them
-// verbatim.
-std::string safe(std::string_view raw) { return clean_title(sanitize_utf8(raw)); }
+// hold control bytes (ESC, newline), zero-width marks or invalid UTF-8. They are
+// cleaned the way the grid would draw them, so a field that shows nothing is
+// empty and gets skipped.
+std::string safe(std::string_view raw) { return cleanCells(clean_title(sanitize_utf8(raw))); }
 
 // The track whose data backs the header: the one whose song is swapped in, or
 // the playing track while no song is shown yet.
@@ -116,6 +110,7 @@ constexpr KeyHint kLoop{"r", "loop"};
 constexpr KeyHint kTab{"tab", "focus"};
 constexpr KeyHint kQuit{"q", "quit"};
 constexpr KeyHint kEscClear{"esc", "clear"};
+constexpr KeyHint kEnterKeep{"enter", "keep"};
 
 }  // namespace
 
@@ -142,52 +137,71 @@ void collectHints(const FrameModel& m, const Panel& focused, std::vector<KeyHint
   out.clear();
   if (m.ui.search_editing) {
     out.push_back({"type", "filter"});
-    out.push_back({"enter", "keep"});
+    out.push_back(kEnterKeep);
     out.push_back(kEscClear);
+    out.push_back({"ctrl+u", "erase"});
     out.push_back({"↑/↓", "track"});
     return;
   }
+  // space play first, q quit last; the focused panel's keys sit in between.
   out.push_back(kSpace);
+  if (m.layout.box(BoxId::Map)) out.push_back(kTab);
   focused.hints(m, out);
   if (!m.ui.search_query.empty()) out.push_back(kEscClear);
   out.push_back(kSearch);
   out.push_back(kLoop);
-  if (m.layout.box(BoxId::Map)) out.push_back(kTab);
+  out.push_back({"shift+↑/↓", "vol"});
+  out.push_back({"shift+←/→", "seek"});
   out.push_back(kQuit);
 }
 
-void drawHeader(CellGrid& g, const FrameModel& m, std::vector<Hit>& hits) {
+std::string headerInfoText(const HeaderFields& f) {
+  std::string s;
+  appendSep(s, f.artist);
+  appendSep(s, f.tracker);
+  appendSep(s, f.type);
+  char buf[96];
+  std::snprintf(buf, sizeof buf, "%d ch", f.nch);
+  appendSep(s, buf);
+  std::snprintf(buf, sizeof buf, "%d ins", f.nins);
+  appendSep(s, buf);
+  std::snprintf(buf, sizeof buf, "%d pat", f.npat);
+  appendSep(s, buf);
+  return s;
+}
+
+void drawHeaderRow(CellGrid& g, const HeaderSpec& spec) {
   const int W = g.width();
   if (W <= 0 || g.height() <= 0) return;
   g.fill(0, 0, W, 1, U' ', pal::fg, pal::head);
-  g.text(0, 0, kBrand, pal::bg, pal::acc);
-
-  const HeaderInfo& h = headerInfo(m);
+  g.text(0, 0, spec.brand, pal::bg, pal::acc);
+  const int titleX = displayWidth(spec.brand) + 1;
 
   // The position readout (from 150 cols) ends at W-12; the button sits at W-10.
   const int bx = W - 10;
   char pos[96];
   int posW = 0;
-  if (h.any && W >= 150) {
-    const Frame& f = m.snap.frame;
-    const long bpm = std::isfinite(f.tempo) ? std::lround(f.tempo) : 0;
-    std::snprintf(pos, sizeof pos, "ord %02d/%02d  pat %02X  row %02X  spd %d  bpm %ld  ", f.order + 1, h.norders,
-                  static_cast<unsigned>(std::max(0, f.pattern)), static_cast<unsigned>(std::max(0, f.row)), f.speed,
-                  bpm);
-    posW = cps(pos);
+  if (spec.any && spec.pos && W >= 150) {
+    const HeaderPos& p = *spec.pos;
+    const long bpm = std::isfinite(p.tempo) ? std::lround(p.tempo) : 0;
+    std::snprintf(pos, sizeof pos, "ord %02d/%02d  pat %02X  row %02X  spd %d  bpm %ld  ", p.order, p.norders,
+                  static_cast<unsigned>(std::max(0, p.pattern)), static_cast<unsigned>(std::max(0, p.row)),
+                  p.speed, bpm);
+    posW = displayWidth(pos);
   }
 
   // Playback error chip: right part of the header, before the right-side items.
-  // It may truncate the title and the info text (#23 owns the final rules).
+  // It has priority over the title and the info text, which are truncated to
+  // leave one blank cell before it.
   std::string_view chip;
   int chipX = W, chipW = 0;
-  if (m.snap.error_kind != PlaybackError::none) {
-    chip = m.snap.error_kind == PlaybackError::device ? "! audio device error · retrying" : "! playback error";
-    const int itemsLeft = !h.any ? W : (posW > 0 ? bx - 2 - posW : bx - 1);
+  if (spec.error != PlaybackError::none) {
+    chip = spec.error == PlaybackError::device ? "! audio device error · retrying" : "! playback error";
+    const int itemsLeft = !spec.any ? W : (posW > 0 ? bx - 2 - posW : bx - 1);
     const int right = itemsLeft - 1;  // one blank cell before the items; last chip column
-    const int avail = right - kTitleX + 1;
+    const int avail = right - titleX + 1;
     if (avail > 0) {
-      chipW = std::min(cps(chip), avail);
+      chipW = std::min(displayWidth(chip), avail);
       chipX = right - chipW + 1;
     }
   }
@@ -196,31 +210,43 @@ void drawHeader(CellGrid& g, const FrameModel& m, std::vector<Hit>& hits) {
     if (chipW > 0) g.text(chipX, 0, chip, pal::warn, pal::head, chipW);
   };
 
-  if (!h.any) {
+  if (!spec.any) {
     drawChip();
     return;
   }
-  const int reserve = std::max(W >= 150 ? 76 : 12, chipReserve);
-  int x = kTitleX;
-  x += g.text(x, 0, h.title, pal::hi, pal::head, std::max(0, W - x - reserve)) + 1;
-
+  // Title and info may not pass W-12 (W-76 from 150 columns), or the chip.
+  const int reserve = std::max(W >= 150 ? std::max(76, posW + 13) : 12, chipReserve);
+  int x = titleX;
+  x += g.text(x, 0, spec.fields.title, pal::hi, pal::head, std::max(0, W - x - reserve)) + 1;
   std::string& s = scratch();
-  s.clear();
-  appendSep(s, h.artist);
-  appendSep(s, h.tracker);
-  appendSep(s, h.type);
-  char buf[96];
-  std::snprintf(buf, sizeof buf, "%d ch", h.nch);
-  appendSep(s, buf);
-  std::snprintf(buf, sizeof buf, "%d ins", h.nins);
-  appendSep(s, buf);
-  std::snprintf(buf, sizeof buf, "%d pat", h.npat);
-  appendSep(s, buf);
+  s = headerInfoText(spec.fields);
   g.text(x, 0, s, pal::dim, pal::head, std::max(0, W - x - reserve));
 
-  const bool paused = m.snap.paused;
-  g.text(bx, 0, paused ? "[ >  ]" : "[ || ]", pal::hi, pal::head);
+  g.text(bx, 0, spec.paused ? "[ >  ]" : "[ || ]", pal::hi, pal::head);
+  if (posW > 0) g.rtext(bx - 2, 0, pos, pal::dim, pal::head);
+  drawChip();
+  // The loop marker lives in the cells after the button; the button never moves.
+  if (spec.loop) g.text(W - 3, 0, "↻1", pal::acc, pal::head);
+}
+
+void drawHeader(CellGrid& g, const FrameModel& m, std::vector<Hit>& hits) {
+  const int W = g.width();
+  if (W <= 0 || g.height() <= 0) return;
+  const HeaderInfo& h = headerInfo(m);
+  const Frame& f = m.snap.frame;
+
+  HeaderSpec spec;
+  spec.any = h.any;
+  spec.fields = HeaderFields{h.title, h.artist, h.tracker, h.type, h.nch, h.nins, h.npat};
+  spec.pos = HeaderPos{f.order + 1, h.norders, f.pattern, f.row, f.speed, f.tempo};
+  spec.paused = m.snap.paused;
+  spec.loop = m.loop;
+  spec.error = m.snap.error_kind;
+  drawHeaderRow(g, spec);
+  if (!h.any) return;
+
   // Hit only where the button is drawn: clip to the grid.
+  const int bx = W - 10;
   const int hx0 = std::max(bx, 0);
   const int hx1 = std::min(bx + 6, W);
   Hit pause;
@@ -230,10 +256,6 @@ void drawHeader(CellGrid& g, const FrameModel& m, std::vector<Hit>& hits) {
   pause.action.owner = PanelId::Chrome;
   pause.action.code = kChromePause;
   if (pause.r.w > 0) hits.push_back(pause);
-
-  if (posW > 0) g.rtext(bx - 2, 0, pos, pal::dim, pal::head);
-  drawChip();
-  if (m.loop) g.text(W - 3, 0, "↻1", pal::acc, pal::head);
 }
 
 TransportGeom drawTransport(CellGrid& g, const FrameModel& m, std::vector<Hit>& hits) {
@@ -298,21 +320,43 @@ TransportGeom drawTransport(CellGrid& g, const FrameModel& m, std::vector<Hit>& 
   return t;
 }
 
+void hintLayout(int W, std::string_view label, std::span<const KeyHint> pairs, HintPlan& out) {
+  out.hints.clear();
+  out.labelX = -1;
+  const int llen = displayWidth(label);
+  // The label is drawn only when it leaves room; a label that is not drawn
+  // does not reserve space.
+  const bool drawLabel = llen > 0 && llen < W - 2;
+  if (drawLabel) out.labelX = W - 2 - llen + 1;
+  const int lim = W - (drawLabel ? llen : 0) - 3;
+  int kx = 1;
+  for (const KeyHint& k : pairs) {
+    const int kw = displayWidth(k.key);
+    const int aw = displayWidth(k.action);
+    if (kx + kw + aw + 1 > lim) continue;  // skip this pair, try the next
+    out.hints.push_back({kx, k});
+    kx += kw + 1 + aw + 3;
+  }
+}
+
+void drawHintRow(CellGrid& g, int y, std::string_view label, std::span<const KeyHint> pairs) {
+  const int W = g.width();
+  if (y < 0 || y >= g.height() || W <= 0) return;
+  thread_local HintPlan plan;
+  hintLayout(W, label, pairs, plan);
+  for (const PlacedHint& p : plan.hints) {
+    const int kw = g.text(p.x, y, p.hint.key, pal::acc);
+    g.text(p.x + kw + 1, y, p.hint.action, pal::dim);
+  }
+  if (plan.labelX >= 0) g.text(plan.labelX, y, label, pal::dim);
+}
+
 void drawHints(CellGrid& g, const FrameModel& m, std::span<const KeyHint> hints) {
-  const int W = g.width(), H = g.height();
-  const int y = H - 1;
-  if (y <= 0 || W <= 0) return;
+  const int H = g.height();
+  if (H - 1 <= 0 || g.width() <= 0) return;
   char label[96] = "";
   if (m.layout.tier) std::snprintf(label, sizeof label, "%s · %s", m.layout.tier->id, m.layout.tier->name);
-  const int llen = cps(label);
-  const int lim = W - llen - 3;
-  int kx = 1;
-  for (const KeyHint& k : hints) {
-    if (kx + cps(k.key) + cps(k.action) + 1 > lim) continue;
-    kx += g.text(kx, y, k.key, pal::acc) + 1;
-    kx += g.text(kx, y, k.action, pal::dim) + 3;
-  }
-  if (llen > 0 && llen < W - 2) g.rtext(W - 2, y, label, pal::dim);
+  drawHintRow(g, H - 1, label, hints);
 }
 
 }  // namespace modconductor::ui
