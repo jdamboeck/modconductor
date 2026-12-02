@@ -1,5 +1,6 @@
 #include <ftxui/dom/elements.hpp>
 #include <ftxui/screen/screen.hpp>
+#include <ftxui/screen/terminal.hpp>
 
 #include "support/check.hpp"
 #include "ui/grid_node.hpp"
@@ -79,6 +80,8 @@ void testFlexAndSmallScreen() {
 }  // namespace
 
 int main() {
+  // GridNode picks its colours by the terminal; pin truecolor so the RGB checks hold anywhere.
+  ftxui::Terminal::SetColorSupport(ftxui::Terminal::Color::TrueColor);
   testRender();
   testFlexAndSmallScreen();
   return check::report();

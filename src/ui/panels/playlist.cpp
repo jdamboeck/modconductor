@@ -31,11 +31,8 @@ std::string upper(std::string s) {
   return s;
 }
 
-int cpCount(std::string_view s) {
-  int n = 0;
-  for (unsigned char c : s) n += (c & 0xC0) != 0x80;
-  return n;
-}
+// Cells a text occupies on the grid (wide glyphs take 2).
+int cpCount(std::string_view s) { return displayWidth(s); }
 
 PlaylistTab activeTab(const FrameModel& m) { return m.session ? m.session.tab() : m.ui.tab; }
 
@@ -70,11 +67,16 @@ TabsGeom tabsGeom(const Rect& r, const FrameModel& m) {
     } else {
       t.slot = "/ " + m.ui.search_query;
       if (cpCount(t.slot) > free_w) {
-        // Keep free_w - 1 code points and an ellipsis.
+        // Keep at most free_w - 1 cells (never splitting a wide glyph) and an ellipsis.
         std::size_t i = 0;
-        for (int n = 0; n < free_w - 1 && i < t.slot.size(); ++n) {
-          ++i;
-          while (i < t.slot.size() && (static_cast<unsigned char>(t.slot[i]) & 0xC0) == 0x80) ++i;
+        int cells = 0;
+        while (i < t.slot.size()) {
+          std::size_t j = i;
+          decodeUtf8(t.slot, j);
+          const int gw = displayWidth(std::string_view(t.slot).substr(i, j - i));
+          if (cells + gw > free_w - 1) break;
+          cells += gw;
+          i = j;
         }
         t.slot = t.slot.substr(0, i) + "…";
       }

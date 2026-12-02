@@ -1,7 +1,7 @@
 #pragma once
 
-// Palette tokens and colour mixing (SPEC "Palette"; reference PAL, ICOL, mix, fade
-// in docs/design/reference/engine.js). No FTXUI here.
+// Palette tokens, colour mixing (SPEC "Palette"; reference PAL, ICOL, mix, fade
+// in docs/design/reference/engine.js) and the xterm-256 fallback. No FTXUI here.
 
 #include <array>
 #include <cstddef>
@@ -60,5 +60,39 @@ constexpr Rgb fade(Rgb c, double lev) {
   if (lev > 1.0) lev = 1.0;
   return mix(pal::bg, c, 0.25 + 0.75 * lev);
 }
+
+// --- xterm-256 fallback ---------------------------------------------------------
+
+// Fixed xterm-256 index of a palette token. A plain nearest match maps bg and
+// head to the same index, so the dark tokens are pinned to distinct, ordered
+// greys (232 < 233 < 234 < 235 < 236 < 238 < 245 by luminance).
+struct TokenIndex {
+  Rgb color;
+  std::uint8_t index;
+};
+inline constexpr std::array<TokenIndex, 13> kTokenIndex256 = {{
+    {pal::bg, 232},     // #080808
+    {pal::head, 233},   // #121212
+    {pal::sel, 234},    // #1c1c1c
+    {pal::blk, 235},    // #262626
+    {pal::line, 236},   // #303030
+    {pal::faint, 238},  // #444444
+    {pal::dim, 245},    // #8a8a8a
+    {pal::key, 251},    // #c6c6c6
+    {pal::fg, 188},     // #d7d7d7
+    {pal::hi, 255},     // #eeeeee
+    {pal::acc, 115},    // #87d7af
+    {pal::fav, 185},    // #d7d75f
+    {pal::warn, 209},   // #EE8A72
+}};
+
+// The xterm-256 index for c: the token's own index when c is a token, else the
+// nearest of indices 16..255 (the cube and the grey ramp; 0..15 follow the
+// terminal theme). Pure; no cache.
+std::uint8_t xterm256(Rgb c);
+// Same result through a small per-thread cache, for the per-cell render path.
+std::uint8_t xterm256Cached(Rgb c);
+// The RGB value xterm uses for an index (0..15: the standard colours).
+Rgb xterm256Rgb(std::uint8_t index);
 
 }  // namespace modconductor::ui

@@ -164,3 +164,10 @@ target_compile_definitions(now_playing_tests PRIVATE
 # --- Stage C 5.3: event log panel -------------------------------------------
 target_compile_definitions(log_panel_tests PRIVATE
     MODCONDUCTOR_SNAPSHOT_DIR="${PROJECT_SOURCE_DIR}/docs/design/snapshots")
+
+# --- Stage D 6.1: chrome truncation, 256-colour fallback, DEVIATIONS.md --------
+modconductor_add_test(chrome_tests  SOURCES chrome_tests.cpp  LIBS modconductor_ui)
+modconductor_add_test(palette_tests SOURCES palette_tests.cpp LIBS modconductor_ui)
+target_compile_definitions(chrome_tests PRIVATE
+    MODCONDUCTOR_SNAPSHOT_DIR="${PROJECT_SOURCE_DIR}/docs/design/snapshots")
+# --- end 6.1 ----------------------------------------------------------------
