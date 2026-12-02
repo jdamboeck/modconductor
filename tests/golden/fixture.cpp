@@ -142,7 +142,7 @@ Fixture makeFixture(const std::vector<std::byte>& song, const std::string& varia
   SongInfoOptions opt;
   if (variant == "4ch") opt.channel_pick = kChannelPick;
   {
-    // KNOWN HARNESS WORKAROUND (reported in the PR): XM has no artist field, so the product's now
+    // KNOWN HARNESS DEVIATION (README "Fixture"; hand to #23 for DEVIATIONS.md): XM has no artist field, so the product's now
     // playing card shows `xm · 18 ch` while the snapshot shows `dubmood · xm · 18 ch`. The card
     // cannot fall back to the playlist track as the header does: the seed track's artist is the
     // playlist line 2 ("dubmood · xm"), which the playlist snapshot needs verbatim. So the fixture

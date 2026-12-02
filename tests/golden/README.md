@@ -43,7 +43,11 @@ header bg `head` after the brand chip) and renders twice to check determinism.
 - `LiveTracker`: it hears every timeline row up to the frozen one in one update, with constant
   levels. The event log, notes, chord and hits are therefore the ones the rows give; only the
   cells listed as live masks below are not compared.
-- XM has no artist field, so the fixture sets the song's artist to the seed's `dubmood`.
+- XM has no artist field, so the fixture sets the song's artist to the seed's `dubmood`. This is a
+  KNOWN DEVIATION of the harness, not of the product: the real app draws `xm · 18 ch` on the card
+  (`now_playing.cpp` prints the artist only when `SongInfo.artist` is set, and libopenmpt gives none
+  for XM), whereas the snapshot reads `dubmood · xm · 18 ch`. Hand it to #23 for DEVIATIONS.md (or
+  a card fallback to the playlist track's artist); the golden pass does not prove the card text.
 - Renderer seam: `renderGolden(fx, cols, rows)` calls `drawFrame`
   (`src/ui/frame.hpp`).
 
@@ -111,13 +115,18 @@ Live masks (6.2), each a named rectangle in `masks()` that covers only live valu
 | LC1 | now_playing | progress bar fill                                                        |
 | LC2 | now_playing | elapsed / total time                                                     |
 | LC3 | now_playing | meter bars and notes (4ch), strip peaks and bars (18ch); T2-T0 only       |
-| LI1 | instruments | the meter fill column                                                   |
+| LI1 | instruments | the meter fill column, on the instrument rows only (8 compact rows or one per card) |
 | LS1 | stage       | bars (rows between the title and the axis)                               |
 | LS2 | stage       | labels below the axis                                                    |
-| LH1 | harmony     | chord glyph and chord line                                               |
 | LH2 | harmony     | pitch-class bars (the `C  C# D ...` row stays compared)                  |
 | LP3 | pulse       | the drum cells `..`/`██` (labels `05 06 07 08` stay compared)             |
 | LL1 | log         | the entries (the title and right label stay compared)                    |
+
+The chord glyph and chord line of the Harmony box have no mask: the timeline replay makes them
+deterministic, so they are compared.
+
+Colour check for `(unnamed)` (follow-up from #63/#64): every `(unnamed)` in the Instruments box of
+the snapshot must be drawn in `mix(pal::dim, pal::faint, 0.65)` (`checkColours`); it is not masked.
 
 A negative `w` or `h` stops that many cells before the right or bottom edge. The colour checks
 are characters-independent and use palette tokens, never the `.ans` files.

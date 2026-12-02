@@ -337,6 +337,17 @@ std::vector<std::string> checkColours(const std::string& variant, const ui::Cell
     }
   }
 
+  // `(unnamed)` instrument names (follow-up #63/#64): closer to faint than to dim.
+  if (const auto& ib = L.box(ui::BoxId::Inst)) {
+    const std::u32string needle = U"(unnamed)";
+    constexpr ui::Rgb kUnnamed = ui::mix(ui::pal::dim, ui::pal::faint, 0.65);
+    for (int y = ib->y + 1; y < ib->bottom() - 1; ++y) {
+      const std::u32string& row = want[static_cast<std::size_t>(y)];
+      for (std::size_t at = row.find(needle); at != std::u32string::npos; at = row.find(needle, at + 1))
+        for (std::size_t i = 0; i < needle.size(); ++i) expect(static_cast<int>(at + i), y, kUnnamed, "(unnamed)");
+    }
+  }
+
   // The header row (row 0) paints the `head` background across the screen, except the brand chip
   // (the leading run of `acc` background; its text is MD1).
   int x0 = 0;

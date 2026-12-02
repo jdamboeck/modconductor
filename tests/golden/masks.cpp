@@ -41,7 +41,8 @@ Status regionStatus(Region) { return Status::Ready; }
 //   LC1  now playing: the progress bar; LC2: elapsed / total; LC3: meters and channel strip
 //   LI1  instruments: the meter fill column
 //   LS1  stage: bars; LS2: the labels below the axis (position and stacking follow the pan)
-//   LH1  harmony: chord glyph and name; LH2: the pitch-class bars
+//   LH2  harmony: the pitch-class bars (the chord glyph and name are compared: the timeline replay
+//        makes them deterministic)
 //   LP3  pulse: the drum cells `..`/`██` (instLevel)
 //   LL1  event log: the entries (the timeline replay differs from the reference simulation in
 //        times and in which effects fire)
@@ -51,6 +52,7 @@ const std::vector<Mask>& masks() {
   static const char* const kMd2 = "focus-dependent key hints";
   static const char* const kSizes[] = {"44x18", "64x22", "96x32", "120x30", "140x44", "160x48", "180x54"};
   static const int kMd1Width[] = {44 - 12, 64 - 12, 96 - 12, 120 - 12, 140 - 12, 160 - 76, 180 - 76};
+  static const int kInstRows = 8;  // the song has 8 instruments: one compact row each, nothing below
   static const int kMd2Width[] = {16, 44, 75, 106, 124, 142, 170};
   static const std::vector<Mask> table = [] {
     std::vector<Mask> t;
@@ -79,7 +81,7 @@ const std::vector<Mask>& masks() {
             t.push_back({"LI1", Region::Instruments, var, kSizes[i], -8, 1 + 3 * card, 6, 1,
                          "instrument meter fill (live levels)"});
         } else {
-          t.push_back({"LI1", Region::Instruments, var, kSizes[i], -8, 1, 6, -2,
+          t.push_back({"LI1", Region::Instruments, var, kSizes[i], -8, 1, 6, kInstRows,
                        "instrument meter fill (live levels)"});
         }
       }
@@ -87,7 +89,6 @@ const std::vector<Mask>& masks() {
     t.push_back({"LS1", Region::Stage, "18ch", "*", 1, 1, -1, -5, "stage bars (live pan and level)"});
     t.push_back({"LS2", Region::Stage, "4ch", "*", 1, -3, -1, 2, "stage labels (live pan)"});
     t.push_back({"LS2", Region::Stage, "18ch", "*", 1, -4, -1, 3, "stage labels (live pan)"});
-    t.push_back({"LH1", Region::Harmony, "*", "*", 1, 2, -1, 7, "chord glyph and chord line (live notes)"});
     t.push_back({"LH2", Region::Harmony, "*", "*", 1, -5, -1, 3, "pitch-class bars (live notes)"});
     // The drum label row (box row 10) exists from T1 up; at T2 row 10 is the bottom border.
     for (const char* sz : {"160x48", "180x54"})
