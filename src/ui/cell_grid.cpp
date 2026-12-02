@@ -256,6 +256,9 @@ int CellGrid::text(int x, int y, std::string_view s, OptRgb fg, OptRgb bg, int m
     return used;
   }
   set(x + used, y, U'…', fg, bg);
+  // A wide glyph that did not fit leaves cells inside maxw unwritten: blank them so no
+  // stale glyph from an earlier draw shows through (the returned width is unchanged).
+  for (int k = used + 1; k <= limit; ++k) set(x + k, y, U' ', fg, bg);
   return used + 1;
 }
 

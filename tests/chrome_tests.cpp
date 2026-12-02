@@ -284,6 +284,12 @@ void textTests() {
   g.clear();
   CHECK_EQ(g.text(0, 0, "日本語", pal::hi, {}, 4), 3);  // 日 + gap + …, not half of 本
   CHECK(g.get(0, 0).ch == U'日' && g.get(2, 0).ch == U'…');
+  {  // the cell left by the wide glyph that did not fit is blanked, not left stale
+    CellGrid h(8, 1);
+    h.text(0, 0, "XXXXXXXX", pal::hi);
+    CHECK_EQ(h.text(0, 0, "日本語", pal::hi, {}, 4), 3);
+    CHECK(h.get(2, 0).ch == U'…' && h.get(3, 0).ch == U' ' && h.get(4, 0).ch == U'X');
+  }
   g.clear();
   CHECK_EQ(g.text(0, 0, "日本語", pal::hi, {}, 1), 1);
   CHECK(g.get(0, 0).ch == U'…');
