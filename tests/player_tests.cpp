@@ -832,17 +832,19 @@ void test_device_failure() {
   CHECK(rig.player->snapshot(kFarFuture).mute[1]);
 
   rig.out->set_recover_ok(true);
-  rig.step(14);  // past the next 0.2 s retry
+  for (int i = 0; i < 20 && rig.player->error(); ++i) rig.step(1);  // until the next 0.2 s retry recovers
+  rig.step(1);
   const Snapshot c = rig.player->snapshot(kFarFuture);
   CHECK(!c.error);
   CHECK(c.error_kind == PlaybackError::none);
   CHECK(c.error_message.empty());
   CHECK(!rig.player->error());
-  rig.step(6);
+  rig.step(2);
   const Snapshot d = rig.player->snapshot(kFarFuture);
   CHECK(!d.error);
   CHECK(d.frame.pos_s > b.frame.pos_s);  // continues from the frozen position
-  CHECK(d.frame.pos_s - b.frame.pos_s < 1.0);  // no jump
+  // Seamless: 3 buffers after the first resumed one, at most one dropped buffer plus those.
+  CHECK(d.frame.pos_s - b.frame.pos_s < 6 * kBufferS);
   CHECK(!d.rows.empty());
 }
 
@@ -876,6 +878,8 @@ void test_render_failure() {
   CHECK(b.error_kind == PlaybackError::render);
   CHECK(b.rows.empty());
   CHECK_EQ(b.frame.pos_s, a.frame.pos_s);
+  // Like a pause: the failure published one silent frame, so the meters are zero.
+  for (int ch = 0; ch < 4; ++ch) CHECK_EQ(b.frame.vu_mono[static_cast<std::size_t>(ch)], 0.0f);
   const auto buf = rig.out->last_buffer();
   CHECK(std::all_of(buf.begin(), buf.end(), [](float v) { return v == 0.0f; }));
   rig.player->seek_order(1);  // commands keep draining; the song stays stopped

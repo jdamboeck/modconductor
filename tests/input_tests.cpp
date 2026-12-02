@@ -6,6 +6,7 @@
 #include <chrono>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "support/check.hpp"
@@ -441,6 +442,23 @@ void dragTests() {
     CHECK_EQ(f.cmd.last(), std::string("seekSeconds -100.00"));
     f.mouse(MK::Release, 0, t.y, f.t0 + 40ms);
     CHECK(!f.m.ui.drag.active());
+  }
+  // A playback error freezes the position: the drag base does not advance with wall-clock time.
+  {
+    Fixture f(96, 32);
+    const std::vector<double> starts = {0, 25, 50, 75};
+    f.m.order_start_s = starts;
+    f.m.snap.error = true;
+    f.m.snap.error_kind = PlaybackError::device;
+    f.redraw();
+    const TransportGeom t = f.L.transport;
+    REQUIRE(t.valid());
+    f.mouse(MK::Press, transportTickX(t, 50), t.y, f.t0);
+    f.mouse(MK::Drag, t.x0 + t.bw, t.y + 3, f.t0 + 10ms);
+    CHECK_EQ(f.cmd.last(), std::string("seekSeconds 50.00"));
+    std::this_thread::sleep_for(60ms);  // wall clock passes; the frozen position must not
+    f.mouse(MK::Drag, 0, t.y, f.t0 + 30ms);
+    CHECK_EQ(f.cmd.last(), std::string("seekSeconds -100.00"));
   }
   // Orders sharing a column (an unvisited order takes the next start): a
   // click on the shared tick jumps to the later order.

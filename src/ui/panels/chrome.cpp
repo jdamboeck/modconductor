@@ -183,7 +183,7 @@ void drawHeader(CellGrid& g, const FrameModel& m, std::vector<Hit>& hits) {
   int chipX = W, chipW = 0;
   if (m.snap.error_kind != PlaybackError::none) {
     chip = m.snap.error_kind == PlaybackError::device ? "! audio device error · retrying" : "! playback error";
-    const int itemsLeft = !h.any ? W : (posW > 0 ? bx - 2 - posW : bx);
+    const int itemsLeft = !h.any ? W : (posW > 0 ? bx - 2 - posW : bx - 1);
     const int right = itemsLeft - 1;  // one blank cell before the items; last chip column
     const int avail = right - kTitleX + 1;
     if (avail > 0) {

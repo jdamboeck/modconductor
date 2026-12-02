@@ -275,6 +275,12 @@ int main() {
     lt.update(s, song->info(), clk.at(1.5));
     CHECK_EQ(lt.tick(), 2);
     s.paused = false;
+    s.error = true;                    // no extrapolation while a playback error freezes the position
+    s.error_kind = PlaybackError::device;
+    lt.update(s, song->info(), clk.at(1.5));
+    CHECK_EQ(lt.tick(), 2);
+    s.error = false;
+    s.error_kind = PlaybackError::none;
     s.frame.pos_s = 0.9;               // before the row start: clamped to 0
     lt.update(s, song->info(), clk.at(1.0));
     CHECK_EQ(lt.tick(), 0);

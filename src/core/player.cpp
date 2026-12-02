@@ -550,6 +550,13 @@ void Player::audio_main() {
           } catch (const std::exception& e) {
             nrows = 0;
             fail_render(e.what());
+            // Like a pause: publish one silent frame (zero VU) so the meters fall.
+            try {
+              idle(frame, rows, nrows);
+              have_frame = true;
+            } catch (...) {
+            }
+            nrows = 0;
           }
         } else if (song_ && song_->module) {
           // Paused or finished: silence, but keep the position (and any seek) and zero VU current.

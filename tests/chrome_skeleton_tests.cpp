@@ -137,7 +137,7 @@ void errorChipTests() {
       }
       check::record(first >= 15 && n > 0, "chip is drawn after the brand", __FILE__, __LINE__, ctx);
       // Before the right-side items: left of the button, and left of the readout when shown.
-      check::record(last < W - 10, "chip ends before the button", __FILE__, __LINE__, ctx);
+      check::record(last <= W - 12, "chip ends one blank cell before the button", __FILE__, __LINE__, ctx);
       if (W >= 150) {
         const std::u32string line = row(g, 0);
         check::record(line.find(U"ord ") > static_cast<std::size_t>(last), "chip left of the readout", __FILE__,
