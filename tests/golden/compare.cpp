@@ -341,6 +341,9 @@ std::vector<std::string> checkColours(const std::string& variant, const ui::Cell
   // (the leading run of `acc` background; its text is MD1).
   int x0 = 0;
   while (x0 < got.width() && got.get(x0, 0).bg == ui::pal::acc) ++x0;
+  if (x0 == 0 || x0 >= got.width())
+    bad.push_back(variant + "/" + sizeName(L.cols, L.rows) + " row 0: brand chip run is " + std::to_string(x0) +
+                  " cells wide (expected 1.." + std::to_string(got.width() - 1) + ")\n");
   for (int x = x0; x < got.width(); ++x)
     if (!(got.get(x, 0).bg == ui::pal::head))
       bad.push_back(variant + "/" + sizeName(L.cols, L.rows) + " row 0 col " + std::to_string(x) +

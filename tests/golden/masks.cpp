@@ -1,6 +1,7 @@
 #include "golden/masks.hpp"
 
 #include <algorithm>
+#include <string_view>
 
 #include "ui/panels/now_playing.hpp"
 
@@ -67,15 +68,31 @@ const std::vector<Mask>& masks() {
       t.push_back({"LC3", Region::NowPlaying, "4ch", sz, 29, 6, 3, 4, "channel meter notes (live)"});
       t.push_back({"LC3", Region::NowPlaying, "18ch", sz, 1, 6, -1, 2, "channel strip peaks and bars (live levels)"});
     }
-    t.push_back({"LI1", Region::Instruments, "*", "*", -8, 1, 6, -2, "instrument meter fill (live levels)"});
+    // Full cards are 3 rows (name + meter, sparkline + `N smp`, channels + hits): only the meter on
+    // the name row is live. Compact rows (one per instrument) all end in a meter.
+    for (const char* var : {"4ch", "18ch"})
+      for (int i = 0; i < 7; ++i) {
+        const std::string_view sz = kSizes[i];
+        const bool full = sz == "180x54" || (sz == "160x48" && std::string_view(var) == "18ch");
+        if (full) {
+          for (int card = 0; card < 8; ++card)
+            t.push_back({"LI1", Region::Instruments, var, kSizes[i], -8, 1 + 3 * card, 6, 1,
+                         "instrument meter fill (live levels)"});
+        } else {
+          t.push_back({"LI1", Region::Instruments, var, kSizes[i], -8, 1, 6, -2,
+                       "instrument meter fill (live levels)"});
+        }
+      }
     t.push_back({"LS1", Region::Stage, "4ch", "*", 1, 1, -1, -4, "stage bars (live pan and level)"});
     t.push_back({"LS1", Region::Stage, "18ch", "*", 1, 1, -1, -5, "stage bars (live pan and level)"});
     t.push_back({"LS2", Region::Stage, "4ch", "*", 1, -3, -1, 2, "stage labels (live pan)"});
     t.push_back({"LS2", Region::Stage, "18ch", "*", 1, -4, -1, 3, "stage labels (live pan)"});
     t.push_back({"LH1", Region::Harmony, "*", "*", 1, 2, -1, 7, "chord glyph and chord line (live notes)"});
     t.push_back({"LH2", Region::Harmony, "*", "*", 1, -5, -1, 3, "pitch-class bars (live notes)"});
-    for (int d = 0; d < 4; ++d)  // 05 06 07 08 (18ch) or 05 06 07 (4ch), 8 columns apart
-      t.push_back({"LP3", Region::Pulse, d < 3 ? "*" : "18ch", "*", 5 + 8 * d, 10, 2, 1, "drum cell (live instLevel)"});
+    // The drum label row (box row 10) exists from T1 up; at T2 row 10 is the bottom border.
+    for (const char* sz : {"160x48", "180x54"})
+      for (int d = 0; d < 4; ++d)  // 05 06 07 08 (18ch) or 05 06 07 (4ch), 8 columns apart
+        t.push_back({"LP3", Region::Pulse, d < 3 ? "*" : "18ch", sz, 5 + 8 * d, 10, 2, 1, "drum cell (live instLevel)"});
     t.push_back({"LL1", Region::Log, "*", "*", 1, 1, -1, -1, "event log entries (live)"});
     return t;
   }();
