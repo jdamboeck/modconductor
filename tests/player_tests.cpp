@@ -1007,31 +1007,29 @@ void test_allocation_at_wrap() {
 // Pause, loop and mute are state: after more than kCommandQueueCapacity
 // commands during a stall, the audio thread ends up with the UI's last state.
 void test_state_survives_stall() {
-  constexpr int kBurst = static_cast<int>(kCommandQueueCapacity) + 45;  // 301: odd, ends "on"
+  constexpr int kBurst = static_cast<int>(kCommandQueueCapacity) + 46;  // 302: a 255-command prefix would end paused, the full burst ends playing
   {
     Rig rig;
     rig.player->swap(load(2));
     rig.step(3);
     for (int i = 0; i < kBurst; ++i) rig.player->toggle_pause();
-    CHECK(rig.player->paused());
+    CHECK(!rig.player->paused());
     CHECK_EQ(rig.player->snapshot(kFarFuture).dropped_commands, std::uint64_t{0});  // state, not queue entries
     rig.step(3);  // the buffer in flight, then the state is applied
     const Snapshot a = rig.player->snapshot(kFarFuture);
     rig.step(4);
     const Snapshot b = rig.player->snapshot(kFarFuture);
-    CHECK(b.paused);
-    CHECK_EQ(a.frame.pos_s, b.frame.pos_s);
-    const auto buf = rig.out->last_buffer();
-    CHECK(std::all_of(buf.begin(), buf.end(), [](float v) { return v == 0.0f; }));
+    CHECK(!b.paused);
+    CHECK(b.frame.pos_s > a.frame.pos_s);  // still playing: the first 255 toggles alone would pause
   }
   {
     Rig rig;
     rig.player->swap(load(1));
     rig.step(3);
     for (int i = 0; i < kBurst; ++i) {
-      rig.player->set_loop(i % 2 == 0);     // ends on
-      rig.player->set_mute(0, i % 2 == 0);  // ends muted
-      rig.player->set_mute(1, i % 2 != 0);  // ends unmuted
+      rig.player->set_loop(i % 2 != 0);     // ends on (a 255-command prefix ends off)
+      rig.player->set_mute(0, i % 2 != 0);  // ends muted (prefix: unmuted)
+      rig.player->set_mute(1, i % 2 == 0);  // ends unmuted (prefix: muted)
     }
     rig.player->set_mute(2, true);
     CHECK(rig.player->loop());
@@ -1079,6 +1077,22 @@ void test_seeks_survive_stall() {
   rig2.step(3);
   CHECK_EQ(rig2.player->snapshot(kFarFuture).frame.order, 1);
   CHECK_EQ(rig2.player->snapshot(kFarFuture).dropped_commands, std::uint64_t{0});
+
+  // Relative seeks make the apply order observable: FIFO ends near 1.5 s,
+  // LIFO ends at 0 (order 3, then clamped), "newest only" ends near the
+  // current position + 0.5 s.
+  Rig rig3;
+  rig3.player->swap(load(4));
+  rig3.step(3);
+  rig3.player->seek_order(3);
+  rig3.player->seek_seconds(-100.0);
+  for (int i = 0; i < 3; ++i) rig3.player->seek_seconds(0.5);
+  rig3.step(3);
+  const Snapshot s3 = rig3.player->snapshot(kFarFuture);
+  REQUIRE(s3.has_frame);
+  CHECK(s3.frame.pos_s > 1.4);
+  CHECK(s3.frame.pos_s < 1.8);
+  CHECK_EQ(rig3.player->snapshot(kFarFuture).dropped_commands, std::uint64_t{0});
 }
 
 }  // namespace
