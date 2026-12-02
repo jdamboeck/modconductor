@@ -146,7 +146,11 @@ void TextInput::draw(CellGrid& g, int x, int y, int w, Rgb fg, Rgb cursorFg, Rgb
     const std::size_t a = byteOffset(cp), b = byteOffset(cp + 1);
     return std::string_view(text_).substr(a, b - a);
   };
-  const int under_w = cursor_ < length_ ? displayWidth(glyphView(cursor_)) : 0;
+  // A zero-width glyph (combining mark) has no cell of its own: the cursor sits on the
+  // next visible glyph so it never blanks a neighbour.
+  int under = cursor_;
+  while (under < length_ && displayWidth(glyphView(under)) == 0) ++under;
+  const int under_w = under < length_ ? displayWidth(glyphView(under)) : 0;
   const int need = std::max(1, under_w);
   int prefix = 0;  // cells of [offset, cursor_)
   for (int i = 0; i < cursor_; ++i) prefix += displayWidth(glyphView(i));
@@ -164,7 +168,7 @@ void TextInput::draw(CellGrid& g, int x, int y, int w, Rgb fg, Rgb cursorFg, Rgb
   g.text(x, y, std::string_view(text_).substr(b, e - b), fg, std::nullopt, w);
   const int cx = std::min(prefix, w - 1);
   if (under_w > 0 && cx + under_w <= w) {
-    g.text(x + cx, y, glyphView(cursor_), cursorFg, cursorBg, under_w);
+    g.text(x + cx, y, glyphView(under), cursorFg, cursorBg, under_w);
   } else {
     g.set(x + cx, y, U' ', cursorFg, cursorBg);
   }

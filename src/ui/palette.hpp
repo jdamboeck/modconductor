@@ -70,7 +70,7 @@ struct TokenIndex {
   Rgb color;
   std::uint8_t index;
 };
-inline constexpr std::array<TokenIndex, 12> kTokenIndex256 = {{
+inline constexpr std::array<TokenIndex, 13> kTokenIndex256 = {{
     {pal::bg, 232},     // #080808
     {pal::head, 233},   // #121212
     {pal::sel, 234},    // #1c1c1c
@@ -83,6 +83,7 @@ inline constexpr std::array<TokenIndex, 12> kTokenIndex256 = {{
     {pal::hi, 255},     // #eeeeee
     {pal::acc, 115},    // #87d7af
     {pal::fav, 185},    // #d7d75f
+    {pal::warn, 209},   // #EE8A72
 }};
 
 // The xterm-256 index for c: the token's own index when c is a token, else the

@@ -182,3 +182,33 @@ Fullwidth glyphs as two cells (the second cell is a continuation cell that
 `GridNode` writes as an empty string, FTXUI's own convention), drops zero-width
 combining marks, and draws control characters (U+0000-001F, U+007F-009F) as spaces.
 Truncation with `…` never splits a wide glyph.
+
+## 6. Scope notes and declined follow-ups (#23)
+
+Edits outside the issue's file list: `src/ui/panels/playlist.cpp` (the code-point
+count uses `displayWidth`; the search-slot ellipsis loop is wide-glyph aware) and
+`src/ui/text_input.cpp` (wide-glyph aware `draw`). Both follow directly from the
+two-cell wide-glyph model in `CellGrid::text`; leaving them would draw wide
+characters wrongly in the search slot. They are minimal and flagged here for the
+maintainer.
+
+Hint row, two deliberate readings of the issue text:
+- "space play is the first pair whenever any pair fits" holds in list order. The row
+  uses the reference skip-and-continue rule, so at a width where only `q quit` fits
+  (for example 12 columns) `q quit` is shown instead of dropping it (see D2).
+- A tier label that does not fit (label length >= width - 2) is not drawn and
+  reserves no space, so the hints can use the room. The reference loop reserves it
+  and would show no hints.
+
+Folded-in follow-up notes, declined in this issue:
+- Mouse drag capture that stays active when the Release event is lost (#11): needs
+  changes in the app event loop, outside this issue's files. Follow-up.
+- GCC `-Wmismatched-new-delete` pragma in `tests/live_tracker_tests.cpp`: unrelated test
+  file, outside scope.
+- Missing test for `resetCursorOnNewSong` in `App::tick` and the mis-indented
+  `kMapCursor` line in `song_map.cpp` (#48): `app` and the song-map panel are not in
+  this issue's files. Follow-up.
+- CPU check under heavy mouse movement (FTXUI rewrites the whole frame per event,
+  #11), the Shift-arrow result in VTE and xterm, and the manual 256-colour and tmux
+  checks: need an interactive terminal session and are left to the maintainer's manual
+  pass.

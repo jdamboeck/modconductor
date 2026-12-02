@@ -32,8 +32,7 @@ void tokenTests() {
   CHECK_EQ(int(xterm256(pal::sel)), 234);
   CHECK_EQ(int(xterm256(pal::line)), 236);
   CHECK_EQ(int(xterm256(pal::faint)), 238);
-  // The warn colour is not a table token: it gets the nearest index.
-  CHECK(xterm256(pal::warn) >= 16);
+  CHECK_EQ(int(xterm256(pal::warn)), 209);
   CHECK(xterm256Rgb(16).r == 0 && xterm256Rgb(231).r == 255 && xterm256Rgb(232).r == 8 &&
         xterm256Rgb(255).r == 238);
 }

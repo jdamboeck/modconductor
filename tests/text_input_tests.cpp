@@ -186,5 +186,17 @@ int main() {
     CHECK(g.get(0, 0).bg == cbg);
     CHECK(g.get(1, 0).bg == cbg);
   }
+  // cursor on a combining mark moves to the next visible glyph and never blanks it
+  {
+    const Rgb fg = pal::fg, cfg = pal::bg, cbg = pal::acc;
+    TextInput in;
+    in.set("e\xCC\x81x");  // e + U+0301, x
+    press(in, K::Home);
+    press(in, K::Right);  // cursor on the combining mark
+    CellGrid g(8, 1);
+    in.draw(g, 0, 0, 8, fg, cfg, cbg);
+    CHECK_EQ(g.get(1, 0).ch, U'x');
+    CHECK(g.get(1, 0).bg == cbg);
+  }
   return check::report();
 }
