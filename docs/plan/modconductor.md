@@ -277,11 +277,12 @@ their own files.
 | 9.2 | M9 | Export dialog (from the designer's reply to brief 02) | F | 9.1, reply 02 |
 | 10.1 | M10 Editor | Docked effects editor (from the designer's reply to brief 01) | F | 8.2, reply 01 |
 | 12.1 | M12 CI | ASan/UBSan, TSan and Clang CI jobs | G | 9.2, 10.1 |
+| 13.1 | M13 Desktop integration | MPRIS server (sd-bus, optional): player controls and metadata | not scheduled | — |
 
 Each issue body has: Context (links to plan + SPEC/RESPONSIVE/DATA sections and reference
 functions), Scope, Files, Implementation notes, Acceptance criteria (checklist, including
 snapshot criteria), Tests, Blocked by (#refs), Out of scope. Labels: `area:{core,ui,audio,build,design}`,
-`type:{feature,refactor,test,docs}`, `stage:{A1…F, H, G}`, `blocked`.
+`type:{feature,refactor,test,docs}`, `stage:{A1…F, H, G}` (none while unscheduled), `blocked`.
 
 ## Revision 2026-12-02
 
@@ -298,6 +299,15 @@ An external source-level review of `main` (at #66) was checked against the code.
 - **CI extension** (#72, stage G): ASan/UBSan, TSan and Clang jobs, deferred to the end of the roadmap. The golden tests stay local because the test song cannot be committed.
 - **Reviewed and not acted on:** the song-swap lock is held only for microseconds, so it is no problem at a song change; the scanner probes the header before reading a file; the InstrumentArt float copy happens once per song on a worker; the key label without a confidence value follows the design reference. Wide-character width is already part of 6.1.
 - **Models:** implementers run on Sonnet; planning and issue drafting are done by the overseer on Opus.
+
+### MPRIS (added 2026-12-02, #79)
+- An MPRIS server (`org.mpris.MediaPlayer2` and `.Player`) so that media keys, `playerctl` and desktop media widgets can show and control modconductor. Each instance registers `org.mpris.MediaPlayer2.modconductor.instance<pid>`.
+- **Library:** sd-bus from libsystemd, as an optional dependency (`MODCONDUCTOR_MPRIS=AUTO|ON|OFF`), in its own target `modconductor_mpris` under `src/mpris/`. Without it, a no-op stub is built.
+- **Scope:** player controls and metadata only: play/pause/stop, next/previous, seek and set position, volume, loop status, then title, artist, length, file URL and position, with `PropertiesChanged` and `Seeked`. No TrackList, no OpenUri, no cover art.
+- **Threading:** the D-Bus connection runs on its own thread and never touches Player, Session or libopenmpt. Method calls become commands that the UI thread drains each tick through the existing `Commands` interface. The UI thread publishes an `MprisState` copy each tick, and the server answers property reads and emits signals from it.
+- Disabled quietly without a session bus, with `--no-mpris`, and in `--export` mode.
+- Not scheduled yet; it touches only `src/mpris/`, the app wiring, the CLI and the build.
+
 
 **Stage order from here:** H (#68 + #69, then #70) → D (#23 + #24) → E1 (#25 + #29, then #71) → E2 (#26 + #27) → E3 (#28) → F (#30 + #31) → G (#72).
 
