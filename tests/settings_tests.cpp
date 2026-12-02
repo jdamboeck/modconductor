@@ -50,6 +50,19 @@ int main() {
   const fs::path xdg = base / "xdg";
   const fs::path dir = xdg / "modconductor";
 
+  {  // a stale temp file with the same pid/counter name does not fail the save
+    const fs::path d = base / "stale";
+    Settings s = Settings::load_from(d);
+    s.set_volume(0.4);
+    fs::create_directories(d);
+    // First save in the process: the counter is 0. Occupy 0..2.
+    for (int i = 0; i < 3; ++i)
+      std::ofstream(d / ("config." + std::to_string(::getpid()) + "." + std::to_string(i) + ".tmp")) << "x";
+    CHECK(s.save());
+    CHECK_EQ(Settings::load_from(d).volume(), 0.4);
+  }
+
+
   // --- directory resolution ---------------------------------------------------------
   ::setenv("XDG_CONFIG_HOME", xdg.c_str(), 1);
   ::setenv("HOME", (base / "home").c_str(), 1);
@@ -300,6 +313,29 @@ int main() {
     fs::remove(d / "config");  // no change, no write
     CHECK(!as.tick(t0 + 9000ms, 0.6, true, 1, fav_fn));
     CHECK(!fs::exists(d / "config"));
+  }
+
+  {  // debounce: due 1 s after the LAST change, capped at 5 s after the first
+    using namespace std::chrono_literals;
+    const fs::path d = base / "debounce";
+    Settings s = Settings::load_from(d);
+    SettingsAutosave as(s);
+    const auto t0 = SettingsAutosave::Clock::time_point{} + 100s;
+    std::vector<fs::path> favs;
+    auto fav_fn = [&] { return favs; };
+    as.tick(t0, 1.0, false, 0, fav_fn);
+    as.tick(t0 + 100ms, 0.9, false, 0, fav_fn);
+    as.tick(t0 + 800ms, 0.8, false, 0, fav_fn);          // moves the deadline to +1800 ms
+    CHECK(!as.tick(t0 + 1200ms, 0.8, false, 0, fav_fn));
+    CHECK(as.tick(t0 + 1900ms, 0.8, false, 0, fav_fn));
+    CHECK_EQ(Settings::load_from(d).volume(), 0.8);
+    double v = 0.8;
+    bool saved = false;
+    for (int ms = 2000; ms < 8000 && !saved; ms += 500) {  // held key, never idle for 1 s
+      v -= 0.01;
+      saved = as.tick(t0 + std::chrono::milliseconds(ms), v, false, 0, fav_fn);
+    }
+    CHECK(saved);  // the cap forced a save
   }
 
   std::error_code ec;

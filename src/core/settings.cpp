@@ -224,10 +224,17 @@ bool Settings::write_atomic(const fs::path& path, std::string_view contents) {
   std::error_code ec;
   fs::create_directories(path.parent_path(), ec);
   if (ec) return false;
-  // Unique per process and per call, so concurrent savers never share a file.
-  fs::path tmp = path;
-  tmp += "." + std::to_string(static_cast<long long>(::getpid())) + "." + std::to_string(counter.fetch_add(1)) + ".tmp";
-  const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+  // Unique per process and per call; a stale file from a crashed process with
+  // the same pid is skipped by trying the next counter value.
+  int fd = -1;
+  fs::path tmp;
+  for (int attempt = 0; attempt < 32 && fd < 0; ++attempt) {
+    tmp = path;
+    tmp += "." + std::to_string(static_cast<long long>(::getpid())) + "." + std::to_string(counter.fetch_add(1)) +
+           ".tmp";
+    fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+    if (fd < 0 && errno != EEXIST) return false;
+  }
   if (fd < 0) return false;
   bool ok = true;
   const char* p = contents.data();
@@ -326,9 +333,11 @@ SettingsAutosave::SettingsAutosave(Settings& settings, std::chrono::milliseconds
 
 bool SettingsAutosave::finish(Clock::time_point now, bool changed) {
   if (changed) {
-    // Debounce: the save is due `delay_` after the last change, and a steady
-    // stream of changes (a held volume key) does not postpone it forever.
-    if (!pending_) due_ = now + delay_;
+    // Debounce: the save is due `delay_` after the last change, but never
+    // later than `kMaxWait` after the first, so a held volume key cannot
+    // postpone it forever.
+    if (!pending_) first_change_ = now;
+    due_ = std::min(now + delay_, first_change_ + kMaxWait);
     pending_ = true;
   }
   if (!pending_ || now < due_) return false;

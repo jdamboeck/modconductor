@@ -150,6 +150,8 @@ class SettingsAutosave {
   bool seen_ = false;
   bool pending_ = false;
   Clock::time_point due_{};
+  Clock::time_point first_change_{};
+  static constexpr std::chrono::milliseconds kMaxWait{5000};  // cap for a held key
   double volume_ = 1.0;
   bool hide_empty_ = false;
   std::uint64_t fav_revision_ = 0;

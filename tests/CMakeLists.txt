@@ -71,6 +71,7 @@ modconductor_add_test(player_tests      SOURCES player_tests.cpp      LIBS modco
 modconductor_add_test(library_tests     SOURCES library_tests.cpp     LIBS modconductor_core)
 modconductor_add_test(session_tests     SOURCES session_tests.cpp     LIBS modconductor_core)
 modconductor_add_test(settings_tests    SOURCES settings_tests.cpp    LIBS modconductor_core)
+modconductor_add_test(quit_signals_tests SOURCES quit_signals_tests.cpp LIBS modconductor_core)
 modconductor_add_test(song_info_tests   SOURCES song_info_tests.cpp   LIBS modconductor_core)
 modconductor_add_test(effect_text_tests SOURCES effect_text_tests.cpp LIBS modconductor_core)
 modconductor_add_test(xmp_art_tests     SOURCES xmp_art_tests.cpp     LIBS modconductor_core)
