@@ -80,12 +80,22 @@ bool runCase(const Fixture& fx, const GoldenSize& sz) {
     for (const std::string& d : r.details) std::fputs(d.c_str(), stdout);
   ok = ok && res.ok();
 
-  if (!res.ok()) {
+  // Static colours against palette tokens, and determinism (a second render is identical).
+  for (const std::string& line : checkColours(fx.variant, grid, want, spec.layout, true)) {
+    std::fputs(line.c_str(), stdout);
+    ok = false;
+  }
+  if (screenOf(renderGolden(fx, sz.cols, sz.rows)) != got) {
+    std::printf("  FAIL a second render of the same state differs\n");
+    ok = false;
+  }
+
+  {
     const std::filesystem::path out =
         std::filesystem::path(MODCONDUCTOR_GOLDEN_OUT_DIR) / fx.variant / (sizeName(sz.cols, sz.rows) + ".txt");
     std::error_code ec;
     std::filesystem::create_directories(out.parent_path(), ec);
-    std::ofstream(out, std::ios::binary) << encodeScreen(got);
+    std::ofstream(out, std::ios::binary) << encodeScreen(annotateMasks(got, res));
     std::printf("  render written to golden_out/%s/%s.txt\n", fx.variant.c_str(), sizeName(sz.cols, sz.rows).c_str());
   }
   std::printf("  %s\n", ok ? "PASS" : "FAIL");

@@ -146,10 +146,13 @@ target_link_libraries(golden_tests PRIVATE modconductor_golden modconductor_warn
 target_compile_definitions(golden_tests PRIVATE
     MODCONDUCTOR_SNAPSHOT_DIR="${PROJECT_SOURCE_DIR}/docs/design/snapshots"
     MODCONDUCTOR_GOLDEN_OUT_DIR="${PROJECT_BINARY_DIR}/golden_out")
+# One ctest case per variant and size, named like golden_18ch_96x32_T4 (6.2).
+set(_golden_sizes 44x18_T6 64x22_T5 96x32_T4 120x30_T3 140x44_T2 160x48_T1 180x54_T0)
 foreach(_variant 4ch 18ch)
-    foreach(_size 44x18 64x22 96x32 120x30 140x44 160x48 180x54)
-        add_test(NAME golden_${_variant}_${_size} COMMAND golden_tests ${_variant} ${_size})
-        set_tests_properties(golden_${_variant}_${_size} PROPERTIES SKIP_RETURN_CODE 77 LABELS song)
+    foreach(_case ${_golden_sizes})
+        string(REGEX REPLACE "_T[0-9]$" "" _size ${_case})
+        add_test(NAME golden_${_variant}_${_case} COMMAND golden_tests ${_variant} ${_size})
+        set_tests_properties(golden_${_variant}_${_case} PROPERTIES SKIP_RETURN_CODE 77 LABELS song)
     endforeach()
 endforeach()
 # --- end 1.5 ----------------------------------------------------------------

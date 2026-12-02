@@ -21,6 +21,7 @@
 #include "ui/cell_grid.hpp"
 #include "ui/frame.hpp"
 #include "ui/frame_model.hpp"
+#include "ui/live_tracker.hpp"
 
 namespace modconductor::golden {
 
@@ -32,6 +33,7 @@ struct Fixture {
   std::shared_ptr<const SongInfo> info;
   std::shared_ptr<const InstrumentArt> art;
   std::unique_ptr<Session> session;  // owned here; the model points into it
+  std::unique_ptr<ui::LiveTracker> live;  // the timeline replayed up to the frozen row; model.live points here
   ui::FrameModel model;              // everything but the layout
 
   Fixture() = default;

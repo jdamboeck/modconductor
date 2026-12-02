@@ -3,7 +3,7 @@
 Compares one fixed-state frame of the Conductor with the reference screens in
 `docs/design/snapshots/{4ch,18ch}/*.txt`, region by region, at the 7 snapshot
 sizes (44x18 T6 ... 180x54 T0) for both variants: 14 ctest cases
-`golden_<4ch|18ch>_<WxH>` from one executable, `golden_tests`.
+`golden_<4ch|18ch>_<WxH>_<tier>` (for example `golden_18ch_96x32_T4`) from one executable, `golden_tests`.
 
 The song is "Cydonian Sky" by dubmood (XM), read from `MODCONDUCTOR_TEST_SONG`.
 Without the variable every case exits 77 and ctest reports it as skipped. Never
@@ -17,9 +17,11 @@ build/tests/golden_tests                  # all 14
 ```
 
 There is **no update mode**: the snapshots are never written. A failing case
-prints the size, variant, region, row and column of each mismatch (the first
-five per region) with the expected and the actual line and a caret, and writes
-the render to `<build>/golden_out/<variant>/<WxH>.txt`.
+prints one line per mismatching cell, `<set>/<size> row R col C: expected 'x' got 'y'`, and
+every case writes its render to `<build>/golden_out/<variant>/<WxH>.txt` with the masked cells
+shown as `?`. After the character diff each case runs the static colour spot checks (box
+borders `line`, the focused Playlist box `acc`, titles `acc`, top-border right labels `dim`,
+header bg `head` after the brand chip) and renders twice to check determinism.
 
 ## Fixture (`fixture.{hpp,cpp}`)
 
@@ -37,7 +39,11 @@ the render to `<build>/golden_out/<variant>/<WxH>.txt`.
 - `Session` over the 18 `PLAYLIST_SEED` tracks (title, line 2 as the artist,
   format, length, favourites 1, 4 and 12), entry 1 playing and selected.
 - UI state: focus Playlist, tab all, scroll 0, map not expanded, no search, no
-  undo, no hover. `live = nullptr` until the LiveTracker (1.4) is wired.
+  undo, no hover.
+- `LiveTracker`: it hears every timeline row up to the frozen one in one update, with constant
+  levels. The event log, notes, chord and hits are therefore the ones the rows give; only the
+  cells listed as live masks below are not compared.
+- XM has no artist field, so the fixture sets the song's artist to the seed's `dubmood`.
 - Renderer seam: `renderGolden(fx, cols, rows)` calls `drawFrame`
   (`src/ui/frame.hpp`).
 
@@ -69,10 +75,7 @@ Every region has a status in `regionStatus()` (masks.cpp):
   left and right columns.
 - `ready`: every cell not covered by a mask is compared.
 
-This harness sets `chrome` to ready and every panel region to stub. Stage C
-issues do **not** edit the table: they check their own region locally and in
-their unit tests. **Issue 6.2 flips every panel region to ready** and adds or
-narrows the live masks.
+Since 6.2 every region is `ready`: all cells not covered by a mask are compared.
 
 Each case prints `region -> pass / FAIL / skipped` with the number of cells
 compared, masked and (for stub regions) skipped.
@@ -100,4 +103,21 @@ for the current order unless it is covered. The tick columns are also cross-chec
 snapshot's own row (`checkTransportTicksAgainstSnapshot`): the snapshot's timeline is the handoff's
 simulation (3:00 total), so only the first tick and a tolerance of 10% of the bar are compared.
 
-Characters only: colour spot checks come with 6.2.
+Live masks (6.2), each a named rectangle in `masks()` that covers only live values:
+
+| Id  | Region      | Cells                                                                    |
+|-----|-------------|--------------------------------------------------------------------------|
+| LP1 | playlist    | the playing entry's length (seed 3:00, real song length)                 |
+| LC1 | now_playing | progress bar fill                                                        |
+| LC2 | now_playing | elapsed / total time                                                     |
+| LC3 | now_playing | meter bars and notes (4ch), strip peaks and bars (18ch); T2-T0 only       |
+| LI1 | instruments | the meter fill column                                                   |
+| LS1 | stage       | bars (rows between the title and the axis)                               |
+| LS2 | stage       | labels below the axis                                                    |
+| LH1 | harmony     | chord glyph and chord line                                               |
+| LH2 | harmony     | pitch-class bars (the `C  C# D ...` row stays compared)                  |
+| LP3 | pulse       | the drum cells `..`/`██` (labels `05 06 07 08` stay compared)             |
+| LL1 | log         | the entries (the title and right label stay compared)                    |
+
+A negative `w` or `h` stops that many cells before the right or bottom edge. The colour checks
+are characters-independent and use palette tokens, never the `.ans` files.

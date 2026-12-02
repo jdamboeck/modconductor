@@ -6,7 +6,11 @@
 #include <cstdlib>
 #include <set>
 
+#include "ui/palette.hpp"
+
 namespace modconductor::golden {
+
+using ui::Rect;
 
 std::u32string decodeLine(std::string_view s) {
   std::u32string out;
@@ -190,14 +194,18 @@ bool CaseResult::ok() const {
                      [](const RegionResult& r) { return r.outcome != RegionResult::Outcome::Fail; });
 }
 
-std::string formatMismatch(const std::string& variant, int cols, int rows, Region region, int x, int y,
-                           std::u32string_view want_line, std::u32string_view got_line) {
-  std::string s = "golden mismatch: " + variant + " " + sizeName(cols, rows) + " region=" + regionName(region) +
-                  " row=" + std::to_string(y) + " col=" + std::to_string(x) + "\n";
-  s += "  want: " + encodeLine(want_line) + "\n";
-  s += "   got: " + encodeLine(got_line) + "\n";
-  s += std::string(8 + static_cast<std::size_t>(std::max(0, x)), ' ') + "^\n";
-  return s;
+std::string formatMismatch(const std::string& variant, int cols, int rows, int x, int y, char32_t want,
+                           char32_t got) {
+  return variant + "/" + sizeName(cols, rows) + " row " + std::to_string(y) + " col " + std::to_string(x) +
+         ": expected '" + encodeLine(std::u32string(1, want)) + "' got '" + encodeLine(std::u32string(1, got)) + "'\n";
+}
+
+Screen annotateMasks(const Screen& got, const CaseResult& r) {
+  Screen out = got;
+  for (const auto& [x, y] : r.masked_cells)
+    if (y >= 0 && y < static_cast<int>(out.size()) && x >= 0 && x < static_cast<int>(out[static_cast<std::size_t>(y)].size()))
+      out[static_cast<std::size_t>(y)][static_cast<std::size_t>(x)] = U'?';
+  return out;
 }
 
 CaseResult compareCase(const Screen& want, const Screen& got, const CaseSpec& spec) {
@@ -222,6 +230,7 @@ CaseResult compareCase(const Screen& want, const Screen& got, const CaseSpec& sp
     RegionResult rr;
     rr.region = rc.region;
     rr.status = status_of(rc.region);
+    rr.bounds = rc.bounds;
     if (!rc.present) {
       rr.outcome = RegionResult::Outcome::Absent;
       res.regions.push_back(rr);
@@ -243,6 +252,7 @@ CaseResult compareCase(const Screen& want, const Screen& got, const CaseSpec& sp
         }
         if (is_masked(x, y)) {
           ++rr.masked;
+          res.masked_cells.emplace_back(x, y);
           continue;
         }
         ++rr.compared;
@@ -250,8 +260,8 @@ CaseResult compareCase(const Screen& want, const Screen& got, const CaseSpec& sp
         const std::u32string& gl = got[static_cast<std::size_t>(y)];
         if (wl[static_cast<std::size_t>(x)] == gl[static_cast<std::size_t>(x)]) continue;
         ++rr.mismatches;
-        if (static_cast<int>(rr.details.size()) < kMaxDetailsPerRegion)
-          rr.details.push_back(formatMismatch(spec.variant, spec.cols, spec.rows, rc.region, x, y, wl, gl));
+        rr.details.push_back(formatMismatch(spec.variant, spec.cols, spec.rows, x, y,
+                                            wl[static_cast<std::size_t>(x)], gl[static_cast<std::size_t>(x)]));
       }
     }
     if (rr.mismatches > 0) rr.outcome = RegionResult::Outcome::Fail;
@@ -268,6 +278,74 @@ CaseResult compareCase(const Screen& want, const Screen& got, const CaseSpec& sp
     res.regions.push_back(rr);
   }
   return res;
+}
+
+namespace {
+
+std::string rgbText(const ui::Rgb& c) {
+  char b[16];
+  std::snprintf(b, sizeof b, "#%02X%02X%02X", c.r, c.g, c.b);
+  return b;
+}
+
+}  // namespace
+
+std::vector<std::string> checkColours(const std::string& variant, const ui::CellGrid& got, const Screen& want,
+                                      const ui::Layout& L, bool playlist_focused) {
+  std::vector<std::string> bad;
+  const auto expect = [&](int x, int y, const ui::Rgb& fg, const char* what) {
+    const ui::Rgb have = got.get(x, y).fg;
+    if (have == fg) return;
+    bad.push_back(variant + "/" + sizeName(L.cols, L.rows) + " row " + std::to_string(y) + " col " +
+                  std::to_string(x) + ": " + what + " colour expected " + rgbText(fg) + " got " + rgbText(have) + "\n");
+  };
+
+  struct Box {
+    Rect r;
+    bool playlist;
+  };
+  std::vector<Box> boxes;
+  if (L.playlist.w > 0 && L.playlist.h > 0) boxes.push_back({L.playlist, true});
+  for (const auto& b : L.boxes)
+    if (b) boxes.push_back({*b, false});
+
+  for (const Box& bx : boxes) {
+    const Rect& r = bx.r;
+    const ui::Rgb frame = bx.playlist && playlist_focused ? ui::pal::acc : ui::pal::line;
+    const std::u32string& top = want[static_cast<std::size_t>(r.y)];
+    // Border cells.
+    for (int y = r.y; y < r.bottom(); ++y)
+      for (int x = r.x; x < r.right(); ++x) {
+        const bool edge = x == r.x || x == r.right() - 1 || y == r.y || y == r.bottom() - 1;
+        if (!edge || (bx.playlist && x == r.right() - 1 && y != r.y && y != r.bottom() - 1)) continue;
+        const char32_t c = want[static_cast<std::size_t>(y)][static_cast<std::size_t>(x)];
+        if (c == U'┌' || c == U'┐' || c == U'└' || c == U'┘' || c == U'│' || c == U'─') expect(x, y, frame, "border");
+      }
+    // The left title: from x+2 to the first `─` after it.
+    const std::size_t first = static_cast<std::size_t>(r.x + 2), dash = top.find(U'─', first);
+    if (dash != std::u32string::npos)
+      for (std::size_t x = first; x < dash; ++x)
+        if (top[x] != U' ') expect(static_cast<int>(x), r.y, ui::pal::acc, "title");
+    // The right label: the text between the last two `─` runs, when it sits after the title.
+    int end = r.right() - 2;
+    while (end > r.x + 1 && top[static_cast<std::size_t>(end)] == U'─') --end;
+    if (dash != std::u32string::npos && end > static_cast<int>(dash)) {
+      int start = end;
+      while (start > static_cast<int>(dash) && top[static_cast<std::size_t>(start)] != U'─') --start;
+      for (int x = start + 1; x <= end; ++x)
+        if (top[static_cast<std::size_t>(x)] != U' ') expect(x, r.y, ui::pal::dim, "right label");
+    }
+  }
+
+  // The header row (row 0) paints the `head` background across the screen, except the brand chip
+  // (the leading run of `acc` background; its text is MD1).
+  int x0 = 0;
+  while (x0 < got.width() && got.get(x0, 0).bg == ui::pal::acc) ++x0;
+  for (int x = x0; x < got.width(); ++x)
+    if (!(got.get(x, 0).bg == ui::pal::head))
+      bad.push_back(variant + "/" + sizeName(L.cols, L.rows) + " row 0 col " + std::to_string(x) +
+                    ": header bg expected " + rgbText(ui::pal::head) + " got " + rgbText(got.get(x, 0).bg) + "\n");
+  return bad;
 }
 
 std::string formatReport(const CaseResult& r) {
@@ -288,6 +366,11 @@ std::string formatReport(const CaseResult& r) {
                     statusName(rr.status), outcome, rr.compared, rr.masked);
     }
     s += line;
+    if (rr.outcome != RegionResult::Outcome::Absent) {
+      s.pop_back();
+      std::snprintf(line, sizeof line, "  [x=%d y=%d w=%d h=%d]\n", rr.bounds.x, rr.bounds.y, rr.bounds.w, rr.bounds.h);
+      s += line;
+    }
   }
   return s;
 }

@@ -141,14 +141,44 @@ Fixture makeFixture(const std::vector<std::byte>& song, const std::string& varia
   openmpt::module mod(song.data(), song.size(), log);
   SongInfoOptions opt;
   if (variant == "4ch") opt.channel_pick = kChannelPick;
-  fx.info = build_song_info(mod, fx.art.get(), opt);
+  {
+    // XM has no artist field: the reference snapshots show the playlist seed's "dubmood", so the
+    // fixture supplies it the way the library would (a copy; SongInfo is otherwise immutable).
+    auto info = std::make_shared<SongInfo>(*build_song_info(mod, fx.art.get(), opt));
+    if (info->artist.empty()) info->artist = "dubmood";
+    fx.info = std::move(info);
+  }
 
   fx.session = seedSession();
   ui::FrameModel& m = fx.model;
   m.snap = frozenSnapshot(*fx.info);
   m.song = fx.info;
   m.art = fx.art;
-  m.live = nullptr;
+  // The LiveTracker hears every row of the timeline up to the frozen one (one long stall), so the
+  // event log, the notes, the chord and the instrument hits are the ones libopenmpt's rows give.
+  // Levels are a constant stand-in: they only feed live-masked cells.
+  {
+    Snapshot heard = m.snap;
+    heard.frame.vu_mono.fill(0.6f);
+    heard.frame.vu_l.fill(0.6f);
+    heard.frame.vu_r.fill(0.6f);
+    bool first = true;
+    for (const TimelineRow& r : fx.info->timeline) {
+      if (r.t_s > m.snap.frame.pos_s) break;
+      RowEvent e;
+      e.generation = 1;
+      e.order = r.order;
+      e.pattern = r.pattern;
+      e.row = r.row;
+      e.row_start_pos_s = r.t_s;
+      e.discontinuity = first;
+      first = false;
+      heard.rows.push_back(e);
+    }
+    fx.live = std::make_unique<ui::LiveTracker>();
+    fx.live->update(heard, fx.info, TimePoint{});
+  }
+  m.live = fx.live.get();
   m.session = ui::SessionView(fx.session.get());
   m.ui = ui::UiState{};  // focus Playlist, tab all, scroll 0, map collapsed, no search, no undo, no hover
   m.volume = 1.0f;
