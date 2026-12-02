@@ -7,6 +7,7 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace modconductor {
@@ -41,6 +42,13 @@ struct RowEvent {
   TimePoint heard_at{};
 };
 
+// What went wrong with playback, if anything.
+enum class PlaybackError : std::uint8_t {
+  none,
+  device,  // the audio output failed; playback is frozen while the Player retries
+  render,  // rendering the song threw; the song stays stopped until another is loaded
+};
+
 struct Snapshot {
   bool has_song = false;
   bool has_frame = false;          // false until the first Frame is heard
@@ -49,7 +57,10 @@ struct Snapshot {
   bool paused = false;
   bool finished = false;           // the last audio of the song has been heard (loop off)
   bool loop = false;
-  bool error = false;              // the audio output failed
+  bool error = false;              // error_kind != none
+  PlaybackError error_kind = PlaybackError::none;
+  std::string error_message;       // short, for the log; empty when there is no error
+  std::uint64_t error_generation = 0;  // the song generation the error belongs to
   std::uint64_t song_generation = 0;
   int nch = 0;
   std::array<bool, kMaxChannels> mute{};

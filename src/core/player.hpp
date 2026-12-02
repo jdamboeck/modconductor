@@ -15,6 +15,14 @@
 //     it writes one buffer of silence; if the ring lock is busy it keeps the
 //     Frame/RowEvents in a fixed staging buffer and pushes them next buffer.
 //   - The audio thread makes no heap allocation in steady state.
+//   - Errors (Snapshot::error_kind). A failed output (write() returned false or
+//     error() is set) freezes playback: the audio thread renders nothing, so
+//     position, rows and meters stay put, keeps draining commands, and asks the
+//     output to recover() every PlayerOptions::recover_interval_s. When that
+//     succeeds playback continues from the frozen position. If render() or
+//     idle() throws, the song is marked failed for its generation: it is not
+//     rendered again (no repeated throws) until another song is swapped in. The
+//     message is copied into a fixed buffer, with no allocation by the Player.
 //   - snapshot(), song() and art() are all the render path uses. They never
 //     call libopenmpt.
 //
@@ -77,6 +85,16 @@ struct PlayerOptions {
   std::function<TimePoint()> clock;
   // Added to every heard_at; tune by ear.
   double heard_at_trim_s = kHeardAtTrimS;
+  // How often a failed output is asked to recover (seconds, read from `clock`).
+  double recover_interval_s = 2.0;
+  // Test-only fault hook: called inside the audio thread's render()/idle()
+  // guard; when it returns true the Player behaves as if libopenmpt threw.
+  std::function<bool()> render_fault;
+};
+
+inline constexpr std::size_t kErrorMessageSize = 96;
+struct ErrorText {
+  char text[kErrorMessageSize] = {};
 };
 
 class Player {
@@ -127,6 +145,11 @@ class Player {
     bool valid = false;
     TimePoint heard_at{};
   };
+  struct RenderError {
+    bool valid = false;
+    std::uint64_t generation = 0;
+    ErrorText msg;
+  };
   struct PendingRow {
     RowEvent ev;
     int offset = 0;  // frame offset in the buffer
@@ -143,7 +166,8 @@ class Player {
   void seeked(openmpt::module_ext& m);             // state after any set_position_*
   void idle(Frame& frame, PendingRow* rows, int& nrows);  // paused or finished: silent Frame
   void publish(bool have_frame, const Frame& frame, const PendingRow* rows, int nrows, bool have_end,
-               const EndState& end);
+               const EndState& end, bool have_error, const RenderError& error);
+  void fail_render(const char* what);  // audio thread, graph lock held
 
   // --- fixed after construction
   std::unique_ptr<AudioOutput> out_;
@@ -184,12 +208,16 @@ class Player {
   bool end_at_start_ = false;  // a seek reached the end: the end is heard at offset 0
   std::bitset<kMaxChannels> audio_mute_;
   std::array<float, kMaxChannels> pan_hold_{};
+  bool render_failed_ = false;  // render()/idle() threw for audio_gen_: do not call them again
+  bool error_dirty_ = false;    // render_error_ changed and must be published
+  RenderError render_error_;
 
   // --- guarded by ring_mutex_
   std::mutex ring_mutex_;
   FixedRing<Frame, kFrameRingCapacity> frames_;
   FixedRing<RowEvent, kRowRingCapacity> rows_;
   EndState end_;
+  RenderError error_;
 
   // --- audio thread only
   std::vector<float> buffer_;
@@ -198,7 +226,12 @@ class Player {
   bool stage_end_dirty_ = false;
 
   EndState stage_end_;
+  RenderError stage_error_;
+  bool stage_error_dirty_ = false;
+  bool device_down_ = false;  // the output failed (written by the audio thread only)
+  TimePoint next_recover_{};
 
+  std::atomic<bool> device_failed_{false};  // mirrors device_down_ for the UI thread
   std::atomic<bool> running_{true};
   std::thread thread_;
 };

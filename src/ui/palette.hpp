@@ -32,6 +32,7 @@ inline constexpr Rgb head = rgb(0x12141D);
 inline constexpr Rgb fav = rgb(0xE9C65C);
 inline constexpr Rgb key = rgb(0xC9CCDA);
 inline constexpr Rgb blk = rgb(0x232636);
+inline constexpr Rgb warn = rgb(0xEE8A72);  // playback error chip (designer reply to brief 01)
 }  // namespace pal
 
 // ICOL[0] is dim; ICOL[1..8] are the instrument colours.

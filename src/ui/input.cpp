@@ -247,7 +247,7 @@ void InputDispatcher::seekTo(double target_s, InputContext& c) {
   // mouse events, so advance the expected position by the wall-clock time since
   // the last seek (exact while paused, within the ring latency while playing).
   const TimePoint now = PlayerClock::now();
-  if (!c.m.snap.paused && drag_base_t_ != TimePoint{}) {
+  if (!c.m.snap.paused && c.m.snap.error_kind == PlaybackError::none && drag_base_t_ != TimePoint{}) {
     drag_base_s_ += std::chrono::duration<double>(now - drag_base_t_).count();
   }
   c.cmd.seekSeconds(target_s - drag_base_s_);

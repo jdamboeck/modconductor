@@ -86,6 +86,37 @@ class PortAudioOutput final : public AudioOutput {
     return false;
   }
 
+  bool recover() override {
+    // Close and reopen the stream (a device that went away, a suspended sink).
+    if (stream_ != nullptr) {
+      Pa_AbortStream(stream_);
+      Pa_CloseStream(stream_);
+      stream_ = nullptr;
+    }
+    PaError err = paNoError;
+    {
+      SuppressStderr quiet;
+      // The device list is cached by PortAudio; refresh it so a new default shows up.
+      Pa_Terminate();
+      err = Pa_Initialize();
+      if (err == paNoError) {
+        err = Pa_OpenDefaultStream(&stream_, 0, 2, paFloat32, sample_rate_,
+                                   static_cast<unsigned long>(buffer_frames_), nullptr, nullptr);
+      }
+      if (err == paNoError) err = Pa_StartStream(stream_);
+    }
+    if (err != paNoError) {
+      if (stream_ != nullptr) {
+        Pa_CloseStream(stream_);
+        stream_ = nullptr;
+      }
+      return false;
+    }
+    if (const PaStreamInfo* info = Pa_GetStreamInfo(stream_)) latency_s_ = info->outputLatency;
+    error_code_.store(paNoError);
+    return true;
+  }
+
   bool error() const override { return error_code_.load() != paNoError; }
   std::string error_message() const override {
     const int code = error_code_.load();
@@ -137,6 +168,12 @@ bool ManualAudioOutput::write(const float* interleaved, int frames) {
   cv_.notify_all();
   cv_.wait(lk, [&] { return interrupted_ || allowed_ > written_; });
   if (allowed_ <= written_) return true;  // interrupted: discard
+  if (fail_writes_) {
+    error_ = true;
+    ++written_;
+    cv_.notify_all();
+    return false;
+  }
   const std::size_t n = std::min(last_.size(), static_cast<std::size_t>(std::max(frames, 0)) * 2);
   std::copy(interleaved, interleaved + n, last_.begin());
   ++written_;
@@ -148,6 +185,40 @@ void ManualAudioOutput::interrupt() {
   std::lock_guard<std::mutex> lk(m_);
   interrupted_ = true;
   cv_.notify_all();
+}
+
+bool ManualAudioOutput::error() const {
+  std::lock_guard<std::mutex> lk(m_);
+  return error_;
+}
+
+std::string ManualAudioOutput::error_message() const {
+  std::lock_guard<std::mutex> lk(m_);
+  return error_ ? std::string("test device failure") : std::string();
+}
+
+bool ManualAudioOutput::recover() {
+  std::lock_guard<std::mutex> lk(m_);
+  ++recover_calls_;
+  if (!recover_ok_) return false;
+  fail_writes_ = false;
+  error_ = false;
+  return true;
+}
+
+void ManualAudioOutput::set_fail_writes(bool on) {
+  std::lock_guard<std::mutex> lk(m_);
+  fail_writes_ = on;
+}
+
+void ManualAudioOutput::set_recover_ok(bool on) {
+  std::lock_guard<std::mutex> lk(m_);
+  recover_ok_ = on;
+}
+
+std::uint64_t ManualAudioOutput::recover_calls() const {
+  std::lock_guard<std::mutex> lk(m_);
+  return recover_calls_;
 }
 
 void ManualAudioOutput::step(int n) {

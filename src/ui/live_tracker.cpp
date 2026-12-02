@@ -148,7 +148,7 @@ void LiveTracker::update(const Snapshot& snap, const std::shared_ptr<const SongI
   if (fresh) {
     const Frame& f = snap.frame;
     double pos = f.pos_s;
-    if (!snap.paused && !snap.finished) {
+    if (!snap.paused && !snap.finished && snap.error_kind == PlaybackError::none) {
       pos += std::max(0.0, std::chrono::duration<double>(now - f.heard_at).count());
     }
     if (f.tempo > 0 && f.speed > 0) {

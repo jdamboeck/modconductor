@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
+#include <string>
 
 #include <libopenmpt/libopenmpt.hpp>
 
@@ -46,7 +48,7 @@ Player::~Player() {
   if (thread_.joinable()) thread_.join();
 }
 
-bool Player::error() const { return out_->error(); }
+bool Player::error() const { return device_failed_.load(std::memory_order_acquire) || out_->error(); }
 
 // --- UI thread -------------------------------------------------------------
 
@@ -85,6 +87,7 @@ void Player::swap(std::unique_ptr<LoadedSong> next) {
       frames_.clear();
       rows_.clear();
       end_ = EndState{};
+      error_ = RenderError{};
     }
     song_.swap(next);
     audio_gen_ = gen;
@@ -104,6 +107,9 @@ void Player::swap(std::unique_ptr<LoadedSong> next) {
     end_at_start_ = false;
     audio_mute_.reset();
     pan_hold_.fill(0.5f);
+    render_failed_ = false;  // a new song clears a render error
+    error_dirty_ = false;
+    render_error_ = RenderError{};
   }
   generation_ = gen;
   paused_ = false;
@@ -123,10 +129,11 @@ Snapshot Player::snapshot(TimePoint now) {
   s.song_generation = generation_;
   s.nch = nch_;
   s.volume = volume();
-  s.error = error();
+  const bool device = error();
   for (int ch = 0; ch < kMaxChannels; ++ch) s.mute[static_cast<std::size_t>(ch)] = mute_[static_cast<std::size_t>(ch)];
 
   EndState end;
+  std::string render_msg;
   {
     std::lock_guard<std::mutex> lk(ring_mutex_);
     while (!frames_.empty()) {
@@ -153,7 +160,19 @@ Snapshot Player::snapshot(TimePoint now) {
       }
     }
     end = end_;
+    if (error_.valid && error_.generation == generation_) render_msg = error_.msg.text;
   }
+  if (device) {
+    s.error_kind = PlaybackError::device;
+    s.error_generation = generation_;
+    s.error_message = out_->error_message();
+    if (s.error_message.empty()) s.error_message = "audio device error";
+  } else if (!render_msg.empty()) {
+    s.error_kind = PlaybackError::render;
+    s.error_generation = generation_;
+    s.error_message = std::move(render_msg);
+  }
+  s.error = s.error_kind != PlaybackError::none;
 
   if (s.has_song && has_last_frame_ && last_frame_.heard_at <= now) {
     s.has_frame = true;
@@ -451,13 +470,37 @@ void Player::idle(Frame& f, PendingRow* rows, int& nrows) {
   }
 }
 
+void Player::fail_render(const char* what) {
+  render_failed_ = true;
+  render_error_.valid = true;
+  render_error_.generation = audio_gen_;
+  std::size_t n = 0;
+  if (what != nullptr) {
+    while (n + 1 < kErrorMessageSize && what[n] != '\0') {
+      const char ch = what[n];
+      render_error_.msg.text[n] = (static_cast<unsigned char>(ch) < 0x20) ? ' ' : ch;
+      ++n;
+    }
+  }
+  if (n == 0) {
+    static constexpr char kFallback[] = "render failed";
+    for (; n + 1 < sizeof kFallback; ++n) render_error_.msg.text[n] = kFallback[n];
+  }
+  render_error_.msg.text[n] = '\0';
+  error_dirty_ = true;
+}
+
 void Player::publish(bool have_frame, const Frame& frame, const PendingRow* rows, int nrows, bool have_end,
-                     const EndState& end) {
+                     const EndState& end, bool have_error, const RenderError& error) {
   if (have_frame) stage_frames_.push(frame);
   for (int i = 0; i < nrows; ++i) stage_rows_.push(rows[i].ev);
   if (have_end) {
     stage_end_ = end;
     stage_end_dirty_ = true;
+  }
+  if (have_error) {
+    stage_error_ = error;
+    stage_error_dirty_ = true;
   }
 
   std::unique_lock<std::mutex> lk(ring_mutex_, std::try_to_lock);
@@ -465,9 +508,11 @@ void Player::publish(bool have_frame, const Frame& frame, const PendingRow* rows
   for (std::size_t i = 0; i < stage_frames_.size(); ++i) frames_.push(stage_frames_[i]);
   for (std::size_t i = 0; i < stage_rows_.size(); ++i) rows_.push(stage_rows_[i]);
   if (stage_end_dirty_) end_ = stage_end_;
+  if (stage_error_dirty_) error_ = stage_error_;
   stage_frames_.clear();
   stage_rows_.clear();
   stage_end_dirty_ = false;
+  stage_error_dirty_ = false;
 }
 
 void Player::audio_main() {
@@ -483,6 +528,8 @@ void Player::audio_main() {
     int end_offset = -1;
     bool have_end = false;
     EndState end;
+    bool have_error = false;
+    RenderError error;
     {
       std::unique_lock<std::mutex> lk(graph_mutex_, std::try_to_lock);
       if (lk.owns_lock()) {
@@ -491,22 +538,41 @@ void Player::audio_main() {
           end_offset = 0;
           end_at_start_ = false;
         }
-        if (song_ && song_->module && !audio_paused_ && !audio_ended_) {
+        if (device_down_ || render_failed_) {
+          // Frozen: the device failed or the song's render threw. Nothing is
+          // rendered (position, rows and meters stay), commands keep draining.
+        } else if (song_ && song_->module && !audio_paused_ && !audio_ended_) {
           try {
+            if (opts_.render_fault && opts_.render_fault()) throw std::runtime_error("injected render fault");
             end_offset = render(buffer_.data(), frames, frame, rows, nrows);
             rendered = true;
             have_frame = true;
-          } catch (const std::exception&) {
+          } catch (const std::exception& e) {
+            nrows = 0;
+            fail_render(e.what());
+            // Like a pause: publish one silent frame (zero VU) so the meters fall.
+            try {
+              idle(frame, rows, nrows);
+              have_frame = true;
+            } catch (...) {
+            }
             nrows = 0;
           }
         } else if (song_ && song_->module) {
           // Paused or finished: silence, but keep the position (and any seek) and zero VU current.
           try {
+            if (opts_.render_fault && opts_.render_fault()) throw std::runtime_error("injected render fault");
             idle(frame, rows, nrows);
             have_frame = true;
-          } catch (const std::exception&) {
+          } catch (const std::exception& e) {
             nrows = 0;
+            fail_render(e.what());
           }
+        }
+        if (error_dirty_) {
+          have_error = true;
+          error = render_error_;
+          error_dirty_ = false;
         }
         if (end_dirty_) {
           have_end = true;
@@ -526,8 +592,28 @@ void Player::audio_main() {
       std::fill(buffer_.begin(), buffer_.end(), 0.0f);
     }
 
-    if (!out_->write(buffer_.data(), frames)) {
-      std::this_thread::sleep_for(seconds(buffer_s));  // device failed: do not spin
+    const bool wrote = out_->write(buffer_.data(), frames);
+    if (!wrote || out_->error()) {
+      if (!device_down_) {
+        device_down_ = true;
+        device_failed_.store(true, std::memory_order_release);
+        next_recover_ = opts_.clock() + seconds(opts_.recover_interval_s);
+      }
+      if (!wrote) {
+        // This buffer was never heard: do not publish its frame or rows.
+        have_frame = false;
+        nrows = 0;
+        std::this_thread::sleep_for(seconds(buffer_s));  // device failed: do not spin
+      }
+    }
+    if (device_down_ && opts_.clock() >= next_recover_) {
+      if (out_->recover()) {
+        device_down_ = false;
+        latency_s_ = out_->latency_s();  // the reopened device may differ
+        device_failed_.store(false, std::memory_order_release);
+      } else {
+        next_recover_ = opts_.clock() + seconds(opts_.recover_interval_s);
+      }
     }
 
     // heard_at of the end of this buffer; offsets inside it count back from there.
@@ -539,7 +625,7 @@ void Player::audio_main() {
     if (have_end && end.valid && end_offset >= 0) {
       end.heard_at = base + seconds(static_cast<double>(end_offset - frames) / sample_rate_);
     }
-    publish(have_frame, frame, rows, nrows, have_end, end);
+    publish(have_frame, frame, rows, nrows, have_end, end, have_error, error);
   }
 }
 

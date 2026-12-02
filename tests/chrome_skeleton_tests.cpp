@@ -105,6 +105,83 @@ void snapshotFrame(FrameModel& m, double pos) {
 
 // --- header -------------------------------------------------------------------
 
+// The playback error chip: warn colour, right part of the header, before the
+// right-side items, never outside the header row, and absent without an error.
+void errorChipTests() {
+  for (const Size& sz : kSizes) {
+    const int W = sz.cols;
+    for (const PlaybackError kind : {PlaybackError::device, PlaybackError::render}) {
+      const std::string ctx = snapName(sz) + (kind == PlaybackError::device ? " device" : " render");
+      FrameModel clean;
+      clean.song = cydonian(18, 180);
+      snapshotFrame(clean, 67);
+      clean.layout = computeLayout(W, sz.rows, 7);
+      CellGrid g0(W, sz.rows);
+      drawFrame(g0, clean);
+
+      FrameModel m = clean;
+      m.snap.error = true;
+      m.snap.error_kind = kind;
+      m.snap.error_message = "x";
+      CellGrid g(W, sz.rows);
+      const FrameLayout L = drawFrame(g, m);
+
+      // Find the chip: the cells of row 0 in the warn colour.
+      int first = -1, last = -1, n = 0;
+      for (int x = 0; x < W; ++x) {
+        if (g.get(x, 0).fg == pal::warn && g.get(x, 0).ch != U' ') {
+          if (first < 0) first = x;
+          last = x;
+          ++n;
+        }
+      }
+      check::record(first >= 15 && n > 0, "chip is drawn after the brand", __FILE__, __LINE__, ctx);
+      // Before the right-side items: left of the button, and left of the readout when shown.
+      check::record(last <= W - 12, "chip ends one blank cell before the button", __FILE__, __LINE__, ctx);
+      if (W >= 150) {
+        const std::u32string line = row(g, 0);
+        check::record(line.find(U"ord ") > static_cast<std::size_t>(last), "chip left of the readout", __FILE__,
+                      __LINE__, ctx);
+        CHECK(row(g, 0, W - 16, W - 14) == decode("125"));
+      }
+      CHECK(row(g, 0, W - 10, W - 5) == decode("[ || ]"));
+      if (W >= 64) {
+        const std::string want = kind == PlaybackError::device ? "! audio device error · retrying" : "! playback error";
+        const std::u32string line = row(g, 0);
+        check::record(line.find(decode(want)) != std::u32string::npos, "full chip text", __FILE__, __LINE__, ctx);
+      } else {
+        CHECK(row(g, 0, first, first) == decode("!"));
+      }
+
+      // Only the header row differs from the clean frame.
+      bool outside = false;
+      for (int y = 1; y < sz.rows; ++y) {
+        for (int x = 0; x < W; ++x) {
+          const auto a = g.get(x, y), b = g0.get(x, y);
+          if (a.ch != b.ch || !(a.fg == b.fg) || !(a.bg == b.bg)) outside = true;
+        }
+      }
+      check::record(!outside, "nothing outside the header row changes", __FILE__, __LINE__, ctx);
+      CHECK(L.hits.size() == drawFrame(g0, clean).hits.size());
+
+      // No error: no warn colour anywhere in the header.
+      for (int x = 0; x < W; ++x) CHECK(g0.get(x, 0).fg != pal::warn);
+    }
+  }
+
+  // A device error with no song still shows the chip, right-aligned.
+  {
+    FrameModel m;
+    m.snap.error = true;
+    m.snap.error_kind = PlaybackError::device;
+    m.layout = computeLayout(160, 48, 4);
+    CellGrid g(160, 48);
+    drawFrame(g, m);
+    CHECK(row(g, 0).find(decode("! audio device error · retrying")) != std::u32string::npos);
+    CHECK(row(g, 0, 0, 13) == decode(" modconductor "));
+  }
+}
+
 void headerTests() {
   for (const char* dir : {"4ch", "18ch"}) {
     const int nch = std::string(dir) == "4ch" ? 4 : 18;
@@ -186,6 +263,8 @@ void headerTests() {
     check::record(g.get(x + maxw - 1, 0).ch == U'…', "ellipsis at the limit", __FILE__, __LINE__, ctx);
     check::record(g.get(x + maxw, 0).ch == U' ', "nothing after the ellipsis", __FILE__, __LINE__, ctx);
   }
+
+  errorChipTests();
 
   // No song: only the brand.
   {
