@@ -28,8 +28,8 @@ implementations, and background export. The project is renamed throughout.
 | Sparklines | **libxmp** (required, MIT), read once per song at load: sample data, loop flags, `aei` envelopes for all formats. Playback stays libopenmpt. |
 | Effects | Per song **and** per channel group. An `Effect` interface plus a compile-time registry; a replacement registers under the same id and config picks the implementation. The interface is designed so a C-ABI `.so` wrapper can be added later. |
 | Export | Dialog, rendered in the background on separate libopenmpt instances; playback continues. Scope: current / selected / favourites. |
-| Designer briefs | The **effects editor** and **export dialog** go to the designer through `docs/design/requests/`. Both are built last, from the designer's reply. |
-| Order | UI first (handoff M1–M6), then audio: effects (master → stems), export, then the editor. |
+| Designer briefs | The **effects editor** and **export dialog** go to the designer through `docs/design/requests/`. Both are built last, from the designer's reply. The replies landed on 2026-12-02: the editor **docks under the song map** (idea B "Pedalboard"), and the export dialog is a centred form (idea A). |
+| Order | UI first (handoff M1–M6), then audio: effects (master → stems), export, then the editor. Revised 2026-12-02: a hardening stage H runs before stage D, a stem spike gates the AudioGraph, and the CI extension comes last (see [Revision 2026-12-02](#revision-2026-12-02)). |
 | Repo | New public repo `jdamboeck/modconductor` as `origin`; Master290's repo becomes `upstream`. MIT licence kept, with attribution. |
 | Tracking | GitHub milestones M0–M10 and detailed issues; one PR per issue (`Closes #n`); you merge. |
 | Execution | One workflow per stage (dependency layer), parallel agents in worktrees, adversarial review before each PR; checkpoint with you between stages. |
@@ -144,7 +144,7 @@ docs/design/requests/     01-effects-editor.md, 02-export-dialog.md
 - `GridNode : ftxui::Node`: in `Render(Screen&)` it reads `box_`, calls the frame callback
   `draw(w,h) → const CellGrid&`, and writes `PixelAt(x,y)` character/foreground/background.
   FTXUI's color handling does the 256-colour fallback.
-- `layout.cpp`: a verbatim port of `computeLayout`, returning `{tier, playlist, boxes{map,inst,stage,harm,pulse,log}}`.
+- `layout.cpp`: a verbatim port of `computeLayout`, returning `{tier, playlist, boxes{map,inst,stage,harm,pulse,log}}`. The one approved extension is the docked effects editor's "editor open" mode (10.1); with the editor closed, the output is exactly the reference layout.
 
 ### Frame model and live tracking
 - `LiveTracker` consumes the rows passed since the last frame, reading cells from `SongInfo`:
@@ -183,14 +183,14 @@ docs/design/requests/     01-effects-editor.md, 02-export-dialog.md
 
 ### Effects
 ```cpp
-struct ParamSpec { std::string id, label, unit; float min, max, def; };
+struct ParamSpec { std::string id, label, unit; float min, max, def, step; };  // step: 0 = continuous (editor reply)
 struct EffectInfo { std::string id, impl, name; std::vector<ParamSpec> params; };
 class Effect {               // plain floats only → a C-ABI wrapper is possible later
  public: virtual ~Effect();
   virtual const EffectInfo& info() const = 0;
   virtual void prepare(int sample_rate, int max_frames) = 0;
   virtual void reset() = 0;
-  virtual void set_param(int idx, float v) = 0;   // called from the UI thread via atomics
+  virtual void set_param(int idx, float v) noexcept = 0;   // UI thread; base-class atomics, read once per block
   virtual void process(float* interleaved_lr, std::size_t frames) = 0;
 };
 class EffectRegistry { add(id, impl, factory); create(id) → impl chosen by settings "effect.<id>=<impl>" };
@@ -263,20 +263,43 @@ their own files.
 | 5.2 | M5 | Pulse panel | C | 1.3, 1.4 |
 | 5.3 | M5 | Event log panel | C | 1.3, 1.4 |
 | 5.4 | M5 | Harmony: detectChord, block font, PC bars, key label + `harmony_tests` | C | 1.3, 1.4 |
-| 6.1 | M6 Polish | Header/hint truncation, 256-colour check, DEVIATIONS.md | D | all C |
+| H.1 | M11 Hardening | Settings: save on window close and soon after each change, merge across instances | H | — |
+| H.2 | M11 | Player error state, frozen position on device failure, header warning | H | — |
+| H.3 | M11 | Pause/loop/mute as state, seeks never lost, queue-drop counter | H | H.2 |
+| 6.1 | M6 Polish | Header/hint truncation, 256-colour check, DEVIATIONS.md | D | all C, H.2 |
 | 6.2 | M6 | Full golden pass at all sizes; fix mismatches | D | all C, 1.5 |
 | 7.1 | M7 Effects | Effect API + registry + ported built-ins + tests | E1 | 0.8 |
 | 9.1 | M9 Export | Streaming writers (WAV/FLAC/MP3), ExportJob, `--export` CLI | E1 | 0.8 |
 | 7.2 | M7 | Master chain per song, persistence, temporary `e` presets | E2 | 7.1, 6.x |
-| 8.1 | M8 Stems | AudioGraph with stem instances, VU/pan ownership, mute routing | E2 | 7.1 |
+| 8.0 | M8 Stems | Stem spike: multi-instance sync and CPU (tests + report, no `src/` change) | E1 | — |
+| 8.1 | M8 Stems | AudioGraph with stem instances, VU/pan ownership, mute routing | E2 | 7.1, 8.0 |
 | 8.2 | M8 | Per-group chains + persistence + CPU check | E3 | 8.1, 7.2 |
 | 9.2 | M9 | Export dialog (from the designer's reply to brief 02) | F | 9.1, reply 02 |
-| 10.1 | M10 Editor | Effects editor (from the designer's reply to brief 01) | F | 8.2, reply 01 |
+| 10.1 | M10 Editor | Docked effects editor (from the designer's reply to brief 01) | F | 8.2, reply 01 |
+| 12.1 | M12 CI | ASan/UBSan, TSan and Clang CI jobs | G | 9.2, 10.1 |
 
 Each issue body has: Context (links to plan + SPEC/RESPONSIVE/DATA sections and reference
 functions), Scope, Files, Implementation notes, Acceptance criteria (checklist, including
 snapshot criteria), Tests, Blocked by (#refs), Out of scope. Labels: `area:{core,ui,audio,build,design}`,
-`type:{feature,refactor,test,docs}`, `stage:{A1…F}`, `blocked`.
+`type:{feature,refactor,test,docs}`, `stage:{A1…F, H, G}`, `blocked`.
+
+## Revision 2026-12-02
+
+An external source-level review of `main` (at #66) was checked against the code. The confirmed points, and the maintainer's decisions on them:
+
+- **Hardening stage H before stage D** (issues #68, #69, #70):
+  - settings were written only on `q`, so closing the window lost them, and several instances overwrote each other's changes (#68);
+  - audio-device failures and render exceptions were invisible: the position kept advancing in silence, and `Snapshot::error` was never shown (#69);
+  - a full command queue dropped commands silently; pause, loop and mute become state and seeks are never lost (#70).
+- **Stem spike before the AudioGraph** (#71, key 8.0): multi-instance identity, channel partition sums, mid-song stem alignment, determinism of random effects, and CPU per buffer at 1/3/7 stems. Its report, `docs/plan/stem-spike.md`, gates 8.1 (#27).
+- **Effects contract:** `ParamSpec.step` (needed by the editor reply), `set_param` `noexcept`, parameters in base-class atomics read once per block. Mid-song chain and stem swaps never use the song-swap lock.
+- **Export engine** (#29) carries what the dialog reply needs: overwrite policy (ask / keep both / overwrite / skip), a queue that pauses on a write failure (retry / skip / cancel all), per-song cancel, and byte progress.
+- **Docked editor** (#31): accepted. `computeLayout` gains an "editor open" mode as the one approved extension of the verbatim port.
+- **CI extension** (#72, stage G): ASan/UBSan, TSan and Clang jobs, deferred to the end of the roadmap. The golden tests stay local because the test song cannot be committed.
+- **Reviewed and not acted on:** the song-swap lock is held only for microseconds, so it is no problem at a song change; the scanner probes the header before reading a file; the InstrumentArt float copy happens once per song on a worker; the key label without a confidence value follows the design reference. Wide-character width is already part of 6.1.
+- **Models:** implementers run on Sonnet; planning and issue drafting are done by the overseer on Opus.
+
+**Stage order from here:** H (#68 + #69, then #70) → D (#23 + #24) → E1 (#25 + #29, then #71) → E2 (#26 + #27) → E3 (#28) → F (#30 + #31) → G (#72).
 
 ## Execution
 
