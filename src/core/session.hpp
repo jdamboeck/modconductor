@@ -89,6 +89,8 @@ class Session {
   bool is_fav(TrackId id) const;
   void toggle_fav(TrackId id);
   std::vector<std::filesystem::path> favourite_paths() const;  // sorted
+  // Changes whenever the set of favourites does (for the debounced save).
+  std::uint64_t fav_revision() const { return fav_revision_; }
 
   // --- remove / undo -----------------------------------------------------------
   bool is_removed(TrackId id) const;
@@ -109,6 +111,7 @@ class Session {
 
   std::vector<Track> tracks_;
   std::vector<char> fav_;
+  std::uint64_t fav_revision_ = 0;
   std::vector<char> removed_;
   std::vector<std::filesystem::path> extra_favs_;  // favourites not in the library
   std::vector<TrackId> list_;

@@ -7,8 +7,14 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <set>
 #include <sstream>
 #include <system_error>
+#include <thread>
+
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
 
 namespace modconductor {
 namespace fs = std::filesystem;
@@ -52,6 +58,68 @@ void for_each_line(std::string_view text, Fn&& fn) {
   }
 }
 
+// Parses config text into key -> value, volume included as a plain key.
+std::map<std::string, std::string, std::less<>> parse_config(std::string_view text) {
+  std::map<std::string, std::string, std::less<>> out;
+  for_each_line(text, [&](std::string_view line) {
+    line = trim(line);
+    if (line.empty() || line.front() == '#') return;
+    const auto eq = line.find('=');
+    if (eq == std::string_view::npos) return;
+    const std::string_view key = trim(line.substr(0, eq));
+    if (key.empty()) return;
+    out[std::string(key)] = std::string(trim(line.substr(eq + 1)));
+  });
+  return out;
+}
+
+std::vector<fs::path> parse_favorites(std::string_view text) {
+  std::vector<fs::path> out;
+  for_each_line(text, [&](std::string_view line) {
+    // Paths may contain spaces; only strip the line ending and blank lines.
+    if (trim(line).empty()) return;
+    out.emplace_back(std::string(line));
+  });
+  return out;
+}
+
+bool favorite_line_ok(const std::string& s) { return !trim(s).empty() && s.find('\n') == std::string::npos; }
+
+// Advisory lock on <dir>/.lock, held for one read-modify-write. Released (and
+// the descriptor closed) on destruction; flock locks die with the process.
+class DirLock {
+ public:
+  DirLock(const fs::path& dir, std::chrono::milliseconds wait, bool* busy) {
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    fd_ = ::open((dir / ".lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+    if (fd_ < 0) return;
+    const auto deadline = std::chrono::steady_clock::now() + wait;
+    for (;;) {
+      if (::flock(fd_, LOCK_EX | LOCK_NB) == 0) {
+        locked_ = true;
+        return;
+      }
+      if (errno != EWOULDBLOCK && errno != EINTR) break;
+      if (std::chrono::steady_clock::now() >= deadline) {
+        if (busy != nullptr && errno == EWOULDBLOCK) *busy = true;
+        break;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+  }
+  ~DirLock() {
+    if (fd_ >= 0) ::close(fd_);  // closing releases the flock
+  }
+  DirLock(const DirLock&) = delete;
+  DirLock& operator=(const DirLock&) = delete;
+  bool locked() const { return locked_; }
+
+ private:
+  int fd_ = -1;
+  bool locked_ = false;
+};
+
 }  // namespace
 
 std::optional<fs::path> Settings::default_dir() {
@@ -81,29 +149,17 @@ Settings Settings::load_from(std::optional<fs::path> dir) {
   if (!s.dir_) return s;
 
   if (auto text = read_text(*s.config_path())) {
-    for_each_line(*text, [&](std::string_view line) {
-      line = trim(line);
-      if (line.empty() || line.front() == '#') return;
-      const auto eq = line.find('=');
-      if (eq == std::string_view::npos) return;
-      const std::string_view key = trim(line.substr(0, eq));
-      const std::string_view value = trim(line.substr(eq + 1));
-      if (key.empty()) return;
+    for (auto& [key, value] : parse_config(*text)) {
       if (key == kVolumeKey) {
         s.set_volume(parse_volume(value, s.volume_));
       } else {
-        s.values_[std::string(key)] = std::string(value);
+        s.values_[key] = std::move(value);
       }
-    });
+    }
   }
-
-  if (auto text = read_text(*s.favorites_path())) {
-    for_each_line(*text, [&](std::string_view line) {
-      // Paths may contain spaces; only strip the line ending and blank lines.
-      if (trim(line).empty()) return;
-      s.favorites_.emplace_back(std::string(line));
-    });
-  }
+  if (auto text = read_text(*s.favorites_path())) s.favorites_ = parse_favorites(*text);
+  s.base_values_ = s.values_;
+  s.base_favorites_ = s.favorites_;
   return s;
 }
 
@@ -164,47 +220,124 @@ void Settings::set(std::string_view key, std::string_view value) {
 void Settings::set_favorites(std::vector<fs::path> paths) { favorites_ = std::move(paths); }
 
 bool Settings::write_atomic(const fs::path& path, std::string_view contents) {
+  static std::atomic<unsigned> counter{0};
   std::error_code ec;
   fs::create_directories(path.parent_path(), ec);
   if (ec) return false;
+  // Unique per process and per call, so concurrent savers never share a file.
   fs::path tmp = path;
-  tmp += ".tmp";
-  {
-    std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-    if (!f) return false;
-    f.write(contents.data(), static_cast<std::streamsize>(contents.size()));
-    f.flush();
-    if (!f) {
-      f.close();
-      fs::remove(tmp, ec);
-      return false;
+  tmp += "." + std::to_string(static_cast<long long>(::getpid())) + "." + std::to_string(counter.fetch_add(1)) + ".tmp";
+  const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+  if (fd < 0) return false;
+  bool ok = true;
+  const char* p = contents.data();
+  std::size_t left = contents.size();
+  while (left > 0 && ok) {
+    const ssize_t n = ::write(fd, p, left);
+    if (n < 0) {
+      if (errno == EINTR) continue;
+      ok = false;
+    } else {
+      p += n;
+      left -= static_cast<std::size_t>(n);
     }
   }
-  fs::rename(tmp, path, ec);
-  if (ec) {
+  if (ok && ::fsync(fd) != 0) ok = false;
+  if (::close(fd) != 0) ok = false;
+  if (ok) {
+    fs::rename(tmp, path, ec);
+    if (ec) ok = false;
+  }
+  if (!ok) {
     std::error_code ignore;
     fs::remove(tmp, ignore);
-    return false;
   }
+  return ok;
+}
+
+bool Settings::save_config_impl(std::chrono::milliseconds lock_wait, bool fail_if_locked) const {
+  if (!dir_) return true;
+  bool busy = false;
+  DirLock lock(*dir_, lock_wait, &busy);
+  if (!lock.locked() && fail_if_locked && busy) return false;
+
+  std::map<std::string, std::string, std::less<>> out;
+  if (lock.locked()) {
+    if (auto text = read_text(*config_path())) out = parse_config(*text);
+    for (const auto& [k, v] : values_) {
+      const auto it = base_values_.find(k);
+      if (it == base_values_.end() || it->second != v) out[k] = v;  // changed by this instance
+    }
+  } else {
+    out = values_;  // no lock: save as is, without merging
+  }
+  std::string text = "# modconductor settings\n";
+  for (const auto& [k, v] : out) text += k + "=" + v + "\n";
+  if (!write_atomic(*config_path(), text)) return false;
+  base_values_ = values_;
   return true;
 }
 
-bool Settings::save_config() const {
+bool Settings::save_favorites_impl(std::chrono::milliseconds lock_wait, bool fail_if_locked) const {
   if (!dir_) return true;
-  std::string out = "# modconductor settings\n";
-  for (const auto& [k, v] : values_) out += k + "=" + v + "\n";
-  return write_atomic(*config_path(), out);
+  bool busy = false;
+  DirLock lock(*dir_, lock_wait, &busy);
+  if (!lock.locked() && fail_if_locked && busy) return false;
+
+  std::vector<fs::path> out;
+  if (lock.locked()) {
+    const std::set<fs::path> mine(favorites_.begin(), favorites_.end());
+    const std::set<fs::path> base(base_favorites_.begin(), base_favorites_.end());
+    std::set<fs::path> seen;
+    if (auto text = read_text(*favorites_path())) {
+      for (fs::path& p : parse_favorites(*text)) {
+        const bool removed = base.count(p) != 0 && mine.count(p) == 0;  // removed by this instance
+        if (!removed && seen.insert(p).second) out.push_back(std::move(p));
+      }
+    }
+    for (const fs::path& p : favorites_)  // additions, appended
+      if (base.count(p) == 0 && seen.insert(p).second) out.push_back(p);
+  } else {
+    out = favorites_;
+  }
+  std::string text;
+  for (const fs::path& p : out) {
+    const std::string s = p.string();
+    if (favorite_line_ok(s)) text += s + "\n";
+  }
+  if (!write_atomic(*favorites_path(), text)) return false;
+  base_favorites_ = favorites_;
+  return true;
 }
 
-bool Settings::save_favorites() const {
-  if (!dir_) return true;
-  std::string out;
-  for (const fs::path& p : favorites_) {
-    const std::string s = p.string();
-    if (trim(s).empty() || s.find('\n') != std::string::npos) continue;
-    out += s + "\n";
+bool Settings::save_config(std::chrono::milliseconds lock_wait) const { return save_config_impl(lock_wait, false); }
+bool Settings::save_favorites(std::chrono::milliseconds lock_wait) const {
+  return save_favorites_impl(lock_wait, false);
+}
+
+bool Settings::try_save() const {
+  return save_config_impl(std::chrono::milliseconds(0), true) && save_favorites_impl(std::chrono::milliseconds(0), true);
+}
+
+// --- SettingsAutosave -------------------------------------------------------------
+
+SettingsAutosave::SettingsAutosave(Settings& settings, std::chrono::milliseconds delay)
+    : settings_(settings), delay_(delay) {}
+
+bool SettingsAutosave::finish(Clock::time_point now, bool changed) {
+  if (changed) {
+    // Debounce: the save is due `delay_` after the last change, and a steady
+    // stream of changes (a held volume key) does not postpone it forever.
+    if (!pending_) due_ = now + delay_;
+    pending_ = true;
   }
-  return write_atomic(*favorites_path(), out);
+  if (!pending_ || now < due_) return false;
+  if (!settings_.try_save()) {  // busy lock or failed write: try again after a pause
+    due_ = now + std::chrono::milliseconds(200);
+    return false;
+  }
+  pending_ = false;
+  return true;
 }
 
 }  // namespace modconductor

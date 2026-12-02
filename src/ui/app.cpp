@@ -3,7 +3,10 @@
 
 #include "ui/app.hpp"
 
+#include <array>
+#include <atomic>
 #include <chrono>
+#include <csignal>
 #include <exception>
 #include <functional>
 #include <future>
@@ -43,6 +46,46 @@ constexpr auto kTick = 50ms;  // ~20 frames per second
 constexpr auto kPoll = 10ms;  // input latency bound of the main loop
 constexpr const char* kHideEmptyKey = "instruments.hide_empty";
 
+// Termination signals -> normal quit path.
+//
+// FTXUI v6.1.9 installs handlers for SIGTERM/SIGINT/... when the Loop starts
+// (it counts them in an atomic and calls Exit() from its event loop, restoring
+// the old handler on exit) but not for SIGHUP or SIGQUIT, which would kill the
+// process with the terminal in raw mode and without our save. We therefore
+// install our own handlers for SIGHUP, SIGTERM and SIGQUIT after FTXUI's
+// (replacing its SIGTERM one) and restore the previous ones, FTXUI's, before
+// the Loop is destroyed. The handler only stores the signal number in a
+// lock-free atomic (async-signal-safe); the main loop polls it and calls the
+// quit closure, so the terminal is restored by FTXUI and settings are saved by
+// the code after the loop, exactly as for `q`. SIGINT stays with FTXUI: in raw
+// mode Ctrl+C is a key event, and an external SIGINT already ends the loop.
+std::atomic<int> g_quit_signal{0};
+
+extern "C" void on_quit_signal(int sig) { g_quit_signal.store(sig, std::memory_order_relaxed); }
+
+class QuitSignals {
+ public:
+  QuitSignals() {
+    g_quit_signal.store(0);
+    struct sigaction sa {};
+    sa.sa_handler = on_quit_signal;
+    sigemptyset(&sa.sa_mask);
+    for (std::size_t i = 0; i < kSignals.size(); ++i) sigaction(kSignals[i], &sa, &old_[i]);
+  }
+  ~QuitSignals() {
+    for (std::size_t i = 0; i < kSignals.size(); ++i) sigaction(kSignals[i], &old_[i], nullptr);
+  }
+  QuitSignals(const QuitSignals&) = delete;
+  QuitSignals& operator=(const QuitSignals&) = delete;
+
+  // The signal received since construction, or 0.
+  static int pending() { return g_quit_signal.load(std::memory_order_relaxed); }
+
+ private:
+  static constexpr std::array<int, 3> kSignals = {SIGHUP, SIGTERM, SIGQUIT};
+  std::array<struct sigaction, 3> old_{};
+};
+
 class App final : public Commands {
  public:
   App(Player& player, Session& session) : player_(player), session_(session) {
@@ -54,6 +97,7 @@ class App final : public Commands {
   void set_quit(std::function<void()> quit) { quit_ = std::move(quit); }
   const AppResult& result() const { return result_; }
   UiState& ui() { return model_.ui; }
+  const Session& session() const { return session_; }
 
   // Asks for `id` to be played: starts loading it, or queues it behind the
   // load in flight (whose result is then dropped).
@@ -256,9 +300,20 @@ AppResult ConductorApp::run(Player& player, Session& session, Settings& settings
 
   {
     ftxui::Loop loop(&screen, component);  // restores the terminal when it goes out of scope
+    QuitSignals quit_signals;               // after the Loop: destroyed (restored) first
+    SettingsAutosave autosave(settings);
+    bool quit_requested = false;
     auto next_tick = std::chrono::steady_clock::now();
     while (!loop.HasQuitted()) {
+      if (!quit_requested && QuitSignals::pending() != 0) {
+        quit_requested = true;
+        screen.ExitLoopClosure()();
+      }
       const auto now = std::chrono::steady_clock::now();
+      // Debounced save: UI thread only, a non-blocking lock attempt, no work
+      // unless something changed. Never on the audio thread.
+      autosave.tick(now, player.volume(), app.ui().inst_hide_empty, app.session().fav_revision(),
+                    [&app] { return app.session().favourite_paths(); });
       if (now >= next_tick) {
         screen.PostEvent(ftxui::Event::Custom);
         next_tick += kTick;
@@ -273,7 +328,8 @@ AppResult ConductorApp::run(Player& player, Session& session, Settings& settings
   AppResult result = app.result();
   settings.set_volume(player.volume());
   settings.set_favorites(session.favourite_paths());
-  settings.set(kHideEmptyKey, app.ui().inst_hide_empty ? "1" : "0");
+  if (app.ui().inst_hide_empty != (settings.get(kHideEmptyKey).value_or("0") == "1"))
+    settings.set(kHideEmptyKey, app.ui().inst_hide_empty ? "1" : "0");
   result.settings_saved = settings.save();
   return result;
 }
