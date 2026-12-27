@@ -184,3 +184,19 @@ target_compile_definitions(chrome_tests PRIVATE
 # --- Stage E1 7.1: effect API, registry, chain, built-in effects ---------------
 modconductor_add_test(effects_tests SOURCES effects_tests.cpp LIBS modconductor_audio)
 # --- end 7.1 ----------------------------------------------------------------
+
+# --- Stage E1 8.0: stem spike (libopenmpt only, no src/ code) ------------------
+# One executable, two ctest cases: the generated modules always run, the song
+# parts skip without MODCONDUCTOR_TEST_SONG.
+modconductor_add_test(stem_spike_tests SOURCES stem_spike_tests.cpp LIBS PkgConfig::OPENMPT)
+add_test(NAME stem_spike_song_tests COMMAND stem_spike_tests --song)
+set_tests_properties(stem_spike_song_tests PROPERTIES SKIP_RETURN_CODE 77 LABELS song)
+
+# CPU and memory table for the report; not a ctest case.
+option(MODCONDUCTOR_BUILD_BENCH "Build the modconductor benchmarks" OFF)
+if(MODCONDUCTOR_BUILD_BENCH)
+    add_executable(stem_bench bench/stem_bench.cpp)
+    target_link_libraries(stem_bench PRIVATE
+        modconductor_test_support PkgConfig::OPENMPT modconductor_warnings)
+endif()
+# --- end 8.0 ----------------------------------------------------------------
