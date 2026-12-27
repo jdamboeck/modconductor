@@ -65,6 +65,25 @@ struct Instance {
     for (int c = 0; c < channels(); ++c) inter->set_channel_mute_status(c, on);
   }
 
+  // Silences every channel outside [from, to] by channel volume, not by mute.
+  // A seek resets channel volumes, so this is repeated after every seek.
+  void own_by_volume(int from, int to) {
+    for (int c = 0; c < channels(); ++c) inter->set_channel_volume(c, c < from || c > to ? 0.0 : 1.0);
+  }
+
+  // Reads up to `frames`; shorter when the song ends (repeat count >= 0).
+  Audio read_to_end(std::size_t frames, std::size_t block = kBlock) {
+    Audio out(frames * 2, 0.0f);
+    std::size_t off = 0;
+    while (off < frames) {
+      const std::size_t n = mod->read_interleaved_stereo(kRate, std::min(block, frames - off), out.data() + off * 2);
+      if (n == 0) break;
+      off += n;
+    }
+    out.resize(off * 2);
+    return out;
+  }
+
   Audio read(std::size_t frames, std::size_t block = kBlock) {
     Audio out(frames * 2, 0.0f);
     for (std::size_t off = 0; off < frames;) {
@@ -123,6 +142,12 @@ Diff diff(const Audio& ref, const Audio& a, std::size_t ref_off = 0) {
   d.rms = std::sqrt(sum / static_cast<double>(a.size()));
   d.ref_rms = std::sqrt(ref_sum / static_cast<double>(a.size()));
   return d;
+}
+
+float peak_of(const Audio& a) {
+  float peak = 0;
+  for (const float v : a) peak = std::max(peak, std::fabs(v));
+  return peak;
 }
 
 void print(const std::string& what, const Diff& d) {
@@ -337,6 +362,82 @@ Bytes generated_it(const ItOptions& o) {
   return b;
 }
 
+// --- A minimal S3M writer, for global effects on muted channels ------------------
+
+// 4 channels, 2 orders (patterns 0 and 1), speed 6, tempo 125. Every channel
+// plays notes; channel 3 also carries `command` (1 = A, 2 = B, ...) on row 9 of
+// pattern 0, if command is not 0.
+Bytes generated_s3m(int command, int param) {
+  constexpr std::size_t kLen = 4096, kPatterns = 2;
+  const auto align = [](std::size_t n) { return (n + 15) / 16 * 16; };
+  std::vector<Bytes> pats;
+  for (std::size_t p = 0; p < kPatterns; ++p) {
+    Bytes pat(2, std::byte{0});
+    for (int row = 0; row < 64; ++row) {
+      for (int ch = 0; ch < 4; ++ch) {
+        const bool note = row % (4 + ch) == 0;
+        const bool fx = p == 0 && row == 9 && ch == 3 && command != 0;
+        if (!note && !fx) continue;
+        pat.push_back(static_cast<std::byte>(ch | (note ? 0x20 : 0) | (fx ? 0x80 : 0)));
+        if (note) {
+          const int n = (ch * 5 + row + static_cast<int>(p) * 3) % 24;
+          pat.push_back(static_cast<std::byte>((4 + n / 12) * 16 + n % 12));
+          pat.push_back(std::byte{1});
+        }
+        if (fx) {
+          pat.push_back(static_cast<std::byte>(command));
+          pat.push_back(static_cast<std::byte>(param));
+        }
+      }
+      pat.push_back(std::byte{0});
+    }
+    put16(pat, 0, static_cast<int>(pat.size()));
+    pats.push_back(std::move(pat));
+  }
+
+  const std::size_t orders = 2, ins_at = align(0x60 + orders + 2 + kPatterns * 2);
+  std::vector<std::size_t> pat_at;
+  std::size_t end = ins_at + 0x50;
+  for (const auto& pat : pats) {
+    pat_at.push_back(end);
+    end = align(end + pat.size());
+  }
+  const std::size_t data_at = end;
+  Bytes b(data_at + kLen, std::byte{0});
+  put_tag(b, 0, "stem spike");
+  put8(b, 0x1C, 0x1A);
+  put8(b, 0x1D, 16);
+  put16(b, 0x20, orders);
+  put16(b, 0x22, 1);
+  put16(b, 0x24, kPatterns);
+  put16(b, 0x28, 0x1320);  // Scream Tracker 3.20
+  put16(b, 0x2A, 2);       // unsigned samples
+  put_tag(b, 0x2C, "SCRM");
+  put8(b, 0x30, 64);    // global volume
+  put8(b, 0x31, 6);     // speed
+  put8(b, 0x32, 125);   // tempo
+  put8(b, 0x33, 0xB0);  // stereo
+  for (std::size_t c = 0; c < 32; ++c) put8(b, 0x40 + c, c < 4 ? static_cast<int>(c % 2 ? 8 + c / 2 : c / 2) : 255);
+  put8(b, 0x60, 0);
+  put8(b, 0x61, 1);
+  put16(b, 0x60 + orders, static_cast<int>(ins_at / 16));
+  for (std::size_t p = 0; p < kPatterns; ++p) {
+    put16(b, 0x60 + orders + 2 + p * 2, static_cast<int>(pat_at[p] / 16));
+    std::copy(pats[p].begin(), pats[p].end(), b.begin() + static_cast<std::ptrdiff_t>(pat_at[p]));
+  }
+  put8(b, ins_at, 1);  // PCM sample
+  put8(b, ins_at + 0x0D, static_cast<int>(data_at / 16 >> 16));
+  put16(b, ins_at + 0x0E, static_cast<int>(data_at / 16 & 0xFFFF));
+  put32(b, ins_at + 0x10, kLen);
+  put32(b, ins_at + 0x18, kLen);  // loop end
+  put8(b, ins_at + 0x1C, 48);     // volume
+  put8(b, ins_at + 0x1F, 1);      // looped
+  put32(b, ins_at + 0x20, 8363);
+  put_tag(b, ins_at + 0x4C, "SCRS");
+  for (std::size_t i = 0; i < kLen; ++i) put8(b, data_at + i, 128 + static_cast<int>(i % 64) * 3 - 96);
+  return b;
+}
+
 // --- Identity ---------------------------------------------------------------------
 
 void identity(const Bytes& bytes, const std::string& name, double loop_seek_s) {
@@ -435,24 +536,48 @@ void strategy_b(const Bytes& bytes, const std::string& name, double at_s) {
   print(name + " (b) sum vs co-seeked single", same);
   CHECK_SAME(same);
   // What the listener gets: the master itself jumps away from continuous playback.
-  print(name + " (b) co-seeked vs continuous", diff(continuous.read(secs(20)), r));
+  const Diff jump = diff(continuous.read(secs(20)), r);
+  print(name + " (b) co-seeked vs continuous", jump);
+  CHECK(jump.max > 0.1);
+  CHECK(jump.last_s > 5.0);
 }
 
 // Strategy (c): build the stem and replay the master's history into it (same seek
 // target, same number of frames), discarding the audio. Block size may differ.
-void strategy_c(const Bytes& bytes, const std::string& name, double at_s, double seek_to) {
+// With seek_to >= 0 the history has a seek after seek_at_s of playback.
+void strategy_c(const Bytes& bytes, const std::string& name, double at_s, double seek_at_s = 0, double seek_to = -1) {
   const int nch = Instance(bytes).channels();
-  const std::size_t at = secs(at_s) / kBlock * kBlock;
   Instance continuous(bytes, 0, nch / 2), stem(bytes, 0, nch / 2);
-  if (seek_to >= 0) {
-    continuous.mod->set_position_seconds(seek_to);
-    stem.mod->set_position_seconds(seek_to);
-  }
-  continuous.read(at);
-  stem.read(at, 16384);
+  const auto history = [&](Instance& i, std::size_t block) {
+    if (seek_to >= 0) {
+      i.read(secs(seek_at_s), block);
+      i.mod->set_position_seconds(seek_to);
+    }
+    i.read(secs(at_s), block);
+  };
+  history(continuous, kBlock);
+  history(stem, 16384);
   const Diff d = diff(continuous.read(secs(8)), stem.read(secs(8)));
-  print(name + (seek_to >= 0 ? " (c) replay after a seek" : " (c) replay from start"), d);
+  print(name + (seek_to >= 0 ? " (c) replay with a mid-playback seek" : " (c) replay from start"), d);
   CHECK_BIT_EXACT(d);
+}
+
+// Repeat-count changes belong to the history too: they move the song end.
+void repeat_history(const Bytes& bytes) {
+  Instance continuous(bytes), with(bytes), without(bytes);
+  const auto play = [](Instance& i, std::size_t block, bool change) {
+    i.read(secs(5.0), block);
+    if (change) i.mod->set_repeat_count(0);
+    return i.read_to_end(secs(6.0), block);
+  };
+  const Audio ref = play(continuous, kBlock, true);
+  const Audio w = play(with, 16384, true);
+  const Audio wo = play(without, 16384, false);
+  std::printf("measure: MOD frames left after repeat count 0 at 5 s: %zu, replayed %zu, without it %zu\n",
+              ref.size() / 2, w.size() / 2, wo.size() / 2);
+  CHECK(ref.size() < secs(6.0) * 2);
+  CHECK(w == ref);
+  CHECK_EQ(wo.size(), secs(6.0) * 2);
 }
 
 // A seek does not forget what came before it: replaying only the last seek is
@@ -605,6 +730,127 @@ void volume_zero_is_overridden() {
   CHECK(peak > 1e-2f);
 }
 
+// A channel muted mid-song is not silent for good: a later note with another
+// sample is heard for a moment. Channel volume 0 does not leak, and neither does
+// an instance that had the channel muted from the start.
+void mute_leak() {
+  const auto module = [](int second_sample) {
+    mt::ModuleSpec spec;
+    spec.title = "mute leak";
+    spec.samples = {looped("square", 64, 0), looped("saw", 48, 1)};
+    spec.orders = {0};
+    spec.patterns.resize(1);
+    spec.patterns[0].at(0, 0) = {.note = 49, .sample = 1};
+    spec.patterns[0].at(32, 0) = {.note = 49, .sample = second_sample};
+    return mt::make_module(spec);
+  };
+  enum class How { mute, volume, both };
+  const auto peak_after = [](Instance& x, How how) {
+    x.read(secs(1.0));
+    if (how != How::volume) x.mute_all(true);
+    if (how != How::mute) x.own_by_volume(1, 0);  // empty range: all to 0
+    x.read(secs(0.1));
+    return peak_of(x.read(secs(12)));
+  };
+  Instance same(module(1)), other(module(2)), volume(module(2)), both(module(2)), from_start(module(2), 1, 3);
+  const float p_same = peak_after(same, How::mute), p_other = peak_after(other, How::mute),
+              p_volume = peak_after(volume, How::volume), p_both = peak_after(both, How::both),
+              p_start = peak_after(from_start, How::mute);
+  std::printf("measure: MOD peak after a mid-song mute: same sample %.3g, other sample %.3g, volume 0 %.3g, "
+              "mute and volume 0 %.3g, muted from the start %.3g\n",
+              static_cast<double>(p_same), static_cast<double>(p_other), static_cast<double>(p_volume),
+              static_cast<double>(p_both), static_cast<double>(p_start));
+  CHECK(p_same < 1e-3f);
+  CHECK(p_other > 0.05f);
+  CHECK(p_volume < 1e-3f);
+  CHECK(p_both > 0.05f);
+  CHECK(p_start < 1e-3f);
+
+  Instance muted(generated_mod()), zeroed(generated_mod());
+  const float m = peak_after(muted, How::mute), z = peak_after(zeroed, How::volume);
+  std::printf("measure: 8-channel MOD peak after muting all mid-song %.3g, with volume 0 %.3g\n",
+              static_cast<double>(m), static_cast<double>(z));
+  CHECK(m > 0.02f);
+  CHECK(z < 1e-3f);
+}
+
+// A seek puts every channel volume back to full, in every format.
+void seek_resets_volume(const Bytes& bytes) {
+  Instance x(bytes);
+  x.read(secs(1));
+  x.own_by_volume(1, 0);
+  x.mod->set_position_seconds(1.0);
+  CHECK_EQ(x.inter->get_channel_volume(0), 1.0);
+  CHECK(peak_of(x.read(secs(2))) > 1e-2f);
+}
+
+// --- S3M: global effects on a muted channel ------------------------------------
+
+// Splits the 4 channels into {0,1} and {2,3}, by mute or by channel volume.
+std::vector<Instance> s3m_stems(const Bytes& bytes, bool by_volume) {
+  if (!by_volume) return make_stems(bytes, 2);
+  std::vector<Instance> v;
+  v.emplace_back(bytes);
+  v.emplace_back(bytes);
+  v[0].own_by_volume(0, 1);
+  v[1].own_by_volume(2, 3);
+  return v;
+}
+
+void s3m_global_effects() {
+  {
+    const Bytes control = generated_s3m(0, 0);
+    Instance ref(control);
+    auto stems = s3m_stems(control, false);
+    const Diff d = diff(ref.read(secs(10)), read_sum(stems, secs(10)));
+    print("S3M without global effects, mute", d);
+    CHECK_SAME(d);
+  }
+  const std::map<std::string, std::pair<int, int>> effects = {
+      {"Axx speed", {1, 3}},     {"Bxx jump", {2, 1}},       {"Cxx break", {3, 0x10}},
+      {"Txx tempo", {20, 0x90}}, {"Vxx volume", {22, 0x20}},
+  };
+  for (const auto& [name, fx] : effects) {
+    const Bytes bytes = generated_s3m(fx.first, fx.second);
+
+    // By mute: the instance that mutes channel 3 never sees the effect.
+    Instance ref(bytes);
+    auto muted = s3m_stems(bytes, false);
+    const Diff bad = diff(ref.read(secs(10)), read_sum(muted, secs(10)));
+    print("S3M " + name + " on a muted channel", bad);
+    CHECK(bad.max > 0.05);
+
+    // By channel volume, over 40 s and so across the loop point.
+    Instance ref2(bytes);
+    auto stems = s3m_stems(bytes, true);
+    const Diff good = diff(ref2.read(secs(40)), read_sum(stems, secs(40)));
+    CHECK(ref2.mod->get_position_seconds() > ref2.mod->get_duration_seconds());
+    print("S3M " + name + " volume 0, 40 s", good);
+    CHECK_SAME(good);
+
+    // A position change resets the volumes: reapply them.
+    ref2.mod->set_position_order_row(1, 5);
+    for (auto& i : stems) i.mod->set_position_order_row(1, 5);
+    stems[0].own_by_volume(0, 1);
+    stems[1].own_by_volume(2, 3);
+    const Diff again = diff(ref2.read(secs(5)), read_sum(stems, secs(5)));
+    print("S3M " + name + " volume 0 reapplied after a seek", again);
+    CHECK_SAME(again);
+    ref2.mod->set_position_seconds(3.0);
+    for (auto& i : stems) i.mod->set_position_seconds(3.0);
+    const Diff lost = diff(ref2.read(secs(5)), read_sum(stems, secs(5)));
+    print("S3M " + name + " volume 0 not reapplied after a seek", lost);
+    CHECK(lost.max > 0.05);
+  }
+  // S3M also has Mxx (channel volume), which overrides volume 0.
+  const Bytes mxx = generated_s3m(13, 0x20);
+  Instance ref(mxx);
+  auto stems = s3m_stems(mxx, true);
+  const Diff d = diff(ref.read(secs(10)), read_sum(stems, secs(10)));
+  print("S3M Mxx with volume 0", d);
+  CHECK(d.max > 0.05);
+}
+
 // --- Randomness -------------------------------------------------------------------
 
 Diff two_instances(const Bytes& bytes, const std::string& name) {
@@ -674,6 +920,15 @@ void nna() {
   std::printf("measure: IT NNA peak after muting mid-song %.3g\n", static_cast<double>(peak));
   CHECK(peak < 1e-3f);
 
+  // Channel volume 0 does not silence them.
+  Instance quiet(bytes);
+  quiet.read(secs(3));
+  quiet.own_by_volume(1, 0);
+  quiet.read(secs(0.1));
+  const float still = peak_of(quiet.read(secs(2)));
+  std::printf("measure: IT NNA peak with volume 0 mid-song %.3g\n", static_cast<double>(still));
+  CHECK(still > 1e-2f);
+
   // Muting only some channels mid-song silences exactly their background voices:
   // the rest matches an instance that had those channels muted from the start.
   const int nch = probe.channels();
@@ -720,14 +975,16 @@ void run_generated() {
   const Diff a = strategy_a(mod, "MOD", 5.0, 6);
   CHECK(a.max > 0.01);  // (a) is not exact: running effects and sample positions are approximated
   strategy_b(mod, "MOD", 5.0);
-  strategy_c(mod, "MOD", 20.0, -1);
-  strategy_c(mod, "MOD", 9.0, 3.0);
+  strategy_c(mod, "MOD", 20.0);
+  strategy_c(mod, "MOD", 9.0, 5.0, 3.0);
+  repeat_history(mod);
   CHECK_BIT_EXACT(seek_history(mod, "MOD", 11.0, 3.0));
   CHECK_BIT_EXACT(seek_history(mod, "MOD", 11.0, 0.0, 1, 17));
   seek_keeps_history();
   mute_history(mod, "MOD", 5.0);
   const Install in = install_stem(mod, "MOD", 5.0);
   CHECK(in.flip.max > 0.01);  // the flip is not exact
+  CHECK(in.flip.last_s > 1.0);  // and leaves a blip at a later note
   block_sizes(mod, "MOD");
 
   // A muted channel does not keep its playback state; volume 0 does.
@@ -736,6 +993,9 @@ void run_generated() {
   const Diff vol = mute_round_trip(mod, "MOD", 5.0, true);
   CHECK_BIT_EXACT(vol);
   volume_zero_is_overridden();
+  mute_leak();
+  seek_resets_volume(mod);
+  s3m_global_effects();
 
   random_state();
   nna();
@@ -757,20 +1017,33 @@ void run_song() {
     CHECK(a.max > 0.05);
     CHECK(a.last_s > 1.0);
     strategy_b(song, name, at);
-    strategy_c(song, name, at, -1);
+    strategy_c(song, name, at);
   }
-  strategy_c(song, "song", 20.0, 60.0);
+  strategy_c(song, "song", 20.0, 30.0, 60.0);
   CHECK_BIT_EXACT(seek_history(song, "song", 30.0, 60.0));
   CHECK_BIT_EXACT(seek_history(song, "song", 100.0, 15.0));
   CHECK_BIT_EXACT(seek_history(song, "song", 30.0, 0.0, 5, 0));
   CHECK(mute_round_trip(song, "song", 15.0, false).max > 0.1);
   CHECK_BIT_EXACT(mute_round_trip(song, "song", 15.0, true));
   mute_history(song, "song", 15.0);
-  // Not at every position: at 40 s the flip happens to be clean.
   for (const double at : {5.0, 15.0}) {
     const Install in = install_stem(song, "song @" + std::to_string(static_cast<int>(at)), at);
     CHECK(in.flip.max > 0.05);
   }
+  // The mid-song mute leak, on the song.
+  Instance muted(song), zeroed(song);
+  muted.read(secs(15));
+  zeroed.read(secs(15));
+  muted.mute_all(true);
+  zeroed.own_by_volume(1, 0);
+  muted.read(secs(0.1));
+  zeroed.read(secs(0.1));
+  const float m = peak_of(muted.read(secs(60))), z = peak_of(zeroed.read(secs(60)));
+  std::printf("measure: song peak after muting all at 15 s %.3g, with volume 0 %.3g\n", static_cast<double>(m),
+              static_cast<double>(z));
+  CHECK(m > 0.02f);
+  CHECK(z < 1e-3f);
+  seek_resets_volume(song);
   block_sizes(song, "song");
 }
 
