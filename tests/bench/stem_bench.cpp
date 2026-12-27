@@ -157,15 +157,20 @@ int main() {
   std::printf("construct %.1f ms, seek to 75 %% %.1f ms\n", load_us / 1000, seek_us / 1000);
 
   // Strategy (c): replaying elapsed playback into a new stem, in large blocks.
-  for (const bool muted : {false, true}) {
-    auto m = muted ? make(bytes, -1, -1) : make(bytes, 0, nch / 4);
+  // A replacement master plays nearly all channels, a stem only its group.
+  struct Replay {
+    const char* label;
+    int from, to;
+  };
+  for (const Replay r : {Replay{"all channels", 0, 1 << 20}, Replay{"a quarter of the channels", 0, nch / 4},
+                         Replay{"all muted", -1, -1}}) {
+    auto m = make(bytes, r.from, r.to);
     std::vector<float> out(16384 * 2);
     const int blocks = 60 * kRate / 16384;
     const auto start = Clock::now();
     for (int b = 0; b < blocks; ++b) m->read_interleaved_stereo(kRate, 16384, out.data());
     const double audio_s = static_cast<double>(blocks) * 16384 / kRate;
-    std::printf("replay (%s): %.1f ms per minute of audio\n", muted ? "all muted" : "a quarter of the channels",
-                us_since(start) / 1000 * 60 / audio_s);
+    std::printf("replay (%s): %.1f ms per minute of audio\n", r.label, us_since(start) / 1000 * 60 / audio_s);
   }
   return 0;
 }

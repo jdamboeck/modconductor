@@ -16,6 +16,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <random>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -36,6 +37,8 @@ constexpr std::size_t kBlock = 1024;
 // Tolerance for "sum of stems == single instance" (full scale = 1.0).
 constexpr double kMaxTol = 2e-5;
 constexpr double kRmsTol = 2e-6;
+// Tolerance for one instance read with different block sizes.
+constexpr double kBlockTol = 5e-6;
 
 using Bytes = std::vector<std::byte>;
 using Audio = std::vector<float>;  // interleaved stereo
@@ -195,6 +198,33 @@ Bytes generated_mod() {
   return mt::make_module(spec);
 }
 
+// 3 patterns x 4 channels of random notes and vibrato (4xy). Seed 18 leaves state
+// behind that a later seek does not reset. mt19937 makes it the same everywhere.
+Bytes history_mod() {
+  std::mt19937 rng(18);
+  mt::ModuleSpec spec;
+  spec.title = "seek history";
+  spec.samples = {looped("square", 64, 0), looped("saw", 48, 1), looped("sine", 32, 2)};
+  spec.orders = {0, 1, 2, 0};
+  spec.patterns.resize(3);
+  for (auto& pat : spec.patterns) {
+    for (int ch = 0; ch < 4; ++ch) {
+      for (int row = 0; row < 64; ++row) {
+        auto& c = pat.at(row, ch);
+        if (rng() % 8 == 0) {
+          c.note = 49 + static_cast<int>(rng() % 24);
+          c.sample = 1 + static_cast<int>(rng() % 3);
+        }
+        if (rng() % 2 == 0) {
+          c.effect = '4';
+          c.param = static_cast<int>(rng() % 256);
+        }
+      }
+    }
+  }
+  return mt::make_module(spec);
+}
+
 // --- A minimal IT writer (instrument mode), for NNA and random variation --------
 
 struct ItOptions {
@@ -206,6 +236,7 @@ struct ItOptions {
   int s_command = 0;    // Sxx parameter on row 0 (0x33 random vibrato, 0x53 random panbrello)
   int effect = 0;       // effect letter on the other rows (8 = H vibrato, 25 = Y panbrello)
   int param = 0;
+  bool two_orders = false;   // the second order plays the pattern again
 };
 
 void put8(Bytes& b, std::size_t at, int v) { b[at] = static_cast<std::byte>(v & 0xFF); }
@@ -268,7 +299,7 @@ Bytes generated_it(const ItOptions& o) {
     put8(b, 0x80 + c, 64);
   }
   put8(b, kHeader, 0);
-  put8(b, kHeader + 1, 255);
+  put8(b, kHeader + 1, o.two_orders ? 0 : 255);
   put32(b, kHeader + orders, ins_at);
   put32(b, kHeader + orders + 4, smp_at);
   put32(b, kHeader + orders + 8, pat_at);
@@ -421,24 +452,111 @@ void strategy_c(const Bytes& bytes, const std::string& name, double at_s, double
   stem.read(at, 16384);
   const Diff d = diff(continuous.read(secs(8)), stem.read(secs(8)));
   print(name + (seek_to >= 0 ? " (c) replay after a seek" : " (c) replay from start"), d);
-  CHECK(d.ref_rms > 1e-3);
-  CHECK(d.max <= kMaxTol);
-  CHECK(d.rms <= kRmsTol);
+  CHECK_BIT_EXACT(d);
 }
 
-// Does a seek forget what was played before it? An instance that has played with
-// its channels muted (and so has stale state) and a fresh one seek to the same
-// position. Replay (c) after a seek and handing channels back depend on it.
-Diff seek_history(const Bytes& bytes, const std::string& name, double played_s, double seek_to) {
+// A seek does not forget what came before it: replaying only the last seek is
+// not exact, replaying the whole history is.
+void seek_keeps_history() {
+  const Bytes bytes = history_mod();
+  Instance used(bytes), last_only(bytes), replayed(bytes);
+  used.mod->set_position_order_row(2, 52);
+  used.read(secs(2));
+  replayed.mod->set_position_order_row(2, 52);
+  replayed.read(secs(2), 16384);
+  for (Instance* i : {&used, &last_only, &replayed}) i->mod->set_position_order_row(0, 1);
+  const Audio ref = used.read(secs(3));
+  const Diff last = diff(ref, last_only.read(secs(3)));
+  const Diff full = diff(ref, replayed.read(secs(3)));
+  print("history MOD replay of the last seek only", last);
+  print("history MOD replay of the full history", full);
+  CHECK(last.max > 0.01);
+  CHECK_BIT_EXACT(full);
+}
+
+// The history includes mute changes: a replay that skips them differs.
+void mute_history(const Bytes& bytes, const std::string& name, double before_s) {
+  const auto play = [&](Instance& i, std::size_t block, bool mutes) {
+    i.read(secs(before_s), block);
+    if (mutes) i.mute_all(true);
+    i.read(secs(1.0), block);
+    if (mutes) i.mute_all(false);
+    i.read(secs(0.5), block);
+  };
+  Instance continuous(bytes), with(bytes), without(bytes);
+  play(continuous, kBlock, true);
+  play(with, 16384, true);
+  play(without, 16384, false);
+  const Audio ref = continuous.read(secs(12));
+  const Diff w = diff(ref, with.read(secs(12)));
+  const Diff wo = diff(ref, without.read(secs(12)));
+  print(name + " replay with the mute history", w);
+  print(name + " replay without the mute history", wo);
+  CHECK_BIT_EXACT(w);
+  CHECK(wo.max > 0.01);
+}
+
+// Install a stem of the lower half of the channels mid-song. "flip": the running
+// master mutes the range in the buffer the stem is first mixed. "swap": a
+// replayed master that had the range muted from the start replaces it.
+struct Install {
+  Diff flip, swap;
+};
+
+Install install_stem(const Bytes& bytes, const std::string& name, double at_s) {
+  const int nch = Instance(bytes).channels();
+  const std::size_t at = secs(at_s) / kBlock * kBlock;
+  Instance ref(bytes), master(bytes), replacement(bytes, nch / 2, nch - 1), stem(bytes, 0, nch / 2 - 1);
+  ref.read(at);
+  master.read(at);
+  replacement.read(at, 16384);
+  stem.read(at, 16384);
+  for (int c = 0; c < nch / 2; ++c) master.inter->set_channel_mute_status(c, true);
+  const Audio r = ref.read(secs(3)), s = stem.read(secs(3));
+  Audio flip = master.read(secs(3)), swap = replacement.read(secs(3));
+  for (std::size_t i = 0; i < s.size(); ++i) {
+    flip[i] += s[i];
+    swap[i] += s[i];
+  }
+  const Install d{diff(r, flip), diff(r, swap)};
+  print(name + " install by mute flip", d.flip);
+  print(name + " install by master swap", d.swap);
+  CHECK_SAME(d.swap);
+  return d;
+}
+
+// Reading in other block sizes (the player reads 128-frame sub-blocks).
+void block_sizes(const Bytes& bytes, const std::string& name) {
+  for (const std::size_t block : {std::size_t{128}, std::size_t{500}, std::size_t{16384}}) {
+    Instance a(bytes), b(bytes);
+    const Diff d = diff(a.read(secs(20)), b.read(secs(20), block));
+    print(name + " " + std::to_string(block) + " vs 1024 frame reads", d);
+    CHECK(d.ref_rms > 1e-3);
+    CHECK(d.max <= kBlockTol);
+  }
+}
+
+// How much does a seek reset? An instance that has played with its channels muted
+// (and so has stale state) and a fresh one do the same seek: to a time
+// (seek_seconds) or, with order >= 0, to an order and row (seek_order, loop).
+Diff seek_history(const Bytes& bytes, const std::string& name, double played_s, double seek_to, int order = -1,
+                  int row = 0) {
   Instance used(bytes), fresh(bytes);
   used.read(secs(played_s / 2));
   used.mute_all(true);
   used.read(secs(played_s / 2));
   used.mute_all(false);
-  used.mod->set_position_seconds(seek_to);
-  fresh.mod->set_position_seconds(seek_to);
+  for (Instance* i : {&used, &fresh}) {
+    if (order >= 0) {
+      i->mod->set_position_order_row(order, row);
+    } else {
+      i->mod->set_position_seconds(seek_to);
+    }
+  }
   const Diff d = diff(used.read(secs(20)), fresh.read(secs(20)));
-  print(name + " seek after " + std::to_string(static_cast<int>(played_s)) + " s vs fresh seek", d);
+  print(name + (order >= 0 ? " order/row seek after " : " seek after ") + std::to_string(static_cast<int>(played_s)) +
+            " s vs fresh seek",
+        d);
   return d;
 }
 
@@ -555,6 +673,41 @@ void nna() {
   for (const float v : x.read(secs(2))) peak = std::max(peak, std::fabs(v));
   std::printf("measure: IT NNA peak after muting mid-song %.3g\n", static_cast<double>(peak));
   CHECK(peak < 1e-3f);
+
+  // Muting only some channels mid-song silences exactly their background voices:
+  // the rest matches an instance that had those channels muted from the start.
+  const int nch = probe.channels();
+  Instance part(bytes), rest(bytes, nch / 2, nch - 1);
+  part.read(secs(3));
+  rest.read(secs(3));
+  for (int c = 0; c < nch / 2; ++c) part.inter->set_channel_mute_status(c, true);
+  part.read(secs(0.1));
+  rest.read(secs(0.1));
+  const Diff sub = diff(rest.read(secs(5)), part.read(secs(5)));
+  print("IT NNA half muted mid-song vs from start", sub);
+  CHECK_SAME(sub);
+
+  // Order/row seeks with NNA: background voices are not cut at once, so a used and
+  // a fresh instance differ for a moment. A time seek is exact.
+  o.two_orders = true;
+  const Bytes two = generated_it(o);
+  for (const int row : {0, 17}) {
+    const Diff d = seek_history(two, "IT NNA row " + std::to_string(row), 5.0, 0.0, 1, row);
+    CHECK(d.max > 0.01);
+    CHECK(d.last_s < 0.1);
+  }
+  CHECK_BIT_EXACT(seek_history(two, "IT NNA", 5.0, 2.0));
+
+  // With the same history the groups still sum to one instance across that seek.
+  Instance ref(two);
+  auto stems = make_stems(two, 3);
+  ref.read(secs(5));
+  read_sum(stems, secs(5));
+  ref.mod->set_position_order_row(1, 0);
+  for (auto& s : stems) s.mod->set_position_order_row(1, 0);
+  const Diff co = diff(ref.read(secs(5)), read_sum(stems, secs(5)));
+  print("IT NNA partition 3 after an order/row seek", co);
+  CHECK_SAME(co);
 }
 
 // --- Runs ---------------------------------------------------------------------------
@@ -570,12 +723,18 @@ void run_generated() {
   strategy_c(mod, "MOD", 20.0, -1);
   strategy_c(mod, "MOD", 9.0, 3.0);
   CHECK_BIT_EXACT(seek_history(mod, "MOD", 11.0, 3.0));
+  CHECK_BIT_EXACT(seek_history(mod, "MOD", 11.0, 0.0, 1, 17));
+  seek_keeps_history();
+  mute_history(mod, "MOD", 5.0);
+  const Install in = install_stem(mod, "MOD", 5.0);
+  CHECK(in.flip.max > 0.01);  // the flip is not exact
+  block_sizes(mod, "MOD");
 
   // A muted channel does not keep its playback state; volume 0 does.
   const Diff muted = mute_round_trip(mod, "MOD", 5.0, false);
   CHECK(muted.max > 0.01);
   const Diff vol = mute_round_trip(mod, "MOD", 5.0, true);
-  CHECK_SAME(vol);
+  CHECK_BIT_EXACT(vol);
   volume_zero_is_overridden();
 
   random_state();
@@ -594,15 +753,25 @@ void run_song() {
   partition(song, "song", 60, dur - 20, false);
   for (const double at : {5.0, 15.0, 40.0, 90.0}) {
     const std::string name = "song @" + std::to_string(static_cast<int>(at));
-    strategy_a(song, name, at, 20);
+    const Diff a = strategy_a(song, name, at, 20);
+    CHECK(a.max > 0.05);
+    CHECK(a.last_s > 1.0);
     strategy_b(song, name, at);
     strategy_c(song, name, at, -1);
   }
   strategy_c(song, "song", 20.0, 60.0);
   CHECK_BIT_EXACT(seek_history(song, "song", 30.0, 60.0));
   CHECK_BIT_EXACT(seek_history(song, "song", 100.0, 15.0));
-  mute_round_trip(song, "song", 15.0, false);
-  CHECK_SAME(mute_round_trip(song, "song", 15.0, true));
+  CHECK_BIT_EXACT(seek_history(song, "song", 30.0, 0.0, 5, 0));
+  CHECK(mute_round_trip(song, "song", 15.0, false).max > 0.1);
+  CHECK_BIT_EXACT(mute_round_trip(song, "song", 15.0, true));
+  mute_history(song, "song", 15.0);
+  // Not at every position: at 40 s the flip happens to be clean.
+  for (const double at : {5.0, 15.0}) {
+    const Install in = install_stem(song, "song @" + std::to_string(static_cast<int>(at)), at);
+    CHECK(in.flip.max > 0.05);
+  }
+  block_sizes(song, "song");
 }
 
 }  // namespace
