@@ -65,7 +65,7 @@ class MprisStateBuilder {
   bool have_position_ = false;
   double position_s_ = 0;
   TimePoint at_{};
-  std::optional<TimePoint> seek_heard_at_;  // a seek was heard, its Frame not yet
+  std::uint64_t seeks_ = 0;  // Frame::seeks of the last Frame seen
 };
 
 struct AppResult {

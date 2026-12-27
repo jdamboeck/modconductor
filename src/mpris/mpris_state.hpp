@@ -2,7 +2,7 @@
 
 // What crosses between the UI thread and the MPRIS server thread: the state
 // the UI publishes (MprisState) and the requests clients send back
-// (MprisCommand). Plain data and two pure string helpers; no sd-bus, no FTXUI.
+// (MprisCommand). Plain data and a few pure string helpers; no sd-bus, no FTXUI.
 
 #include <charconv>
 #include <cstdint>
@@ -71,6 +71,27 @@ inline std::optional<std::uint64_t> mpris_track_generation(std::string_view path
   const auto [ptr, ec] = std::from_chars(path.data(), end, gen);
   if (path.empty() || ec != std::errc{} || ptr != end) return std::nullopt;
   return gen;
+}
+
+// Valid UTF-8 with every Unicode noncharacter (U+FDD0..U+FDEF and U+xxFFFE,
+// U+xxFFFF) replaced by '?': sd-bus refuses to send a string holding one.
+inline std::string mpris_text(std::string_view utf8) {
+  std::string out;
+  out.reserve(utf8.size());
+  for (std::size_t i = 0; i < utf8.size();) {
+    const auto lead = static_cast<unsigned char>(utf8[i]);
+    const std::size_t len = lead < 0x80 ? 1 : lead < 0xE0 ? 2 : lead < 0xF0 ? 3 : 4;
+    char32_t cp = len == 1 ? lead : lead & (0x7Fu >> len);
+    for (std::size_t k = 1; k < len && i + k < utf8.size(); ++k)
+      cp = (cp << 6) | (static_cast<unsigned char>(utf8[i + k]) & 0x3Fu);
+    if ((cp >= 0xFDD0 && cp <= 0xFDEF) || (cp & 0xFFFE) == 0xFFFE) {
+      out += '?';
+    } else {
+      out += utf8.substr(i, len);
+    }
+    i += len;
+  }
+  return out;
 }
 
 // "file://" + the absolute path with every byte outside the RFC 3986

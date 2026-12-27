@@ -31,6 +31,7 @@ struct Frame {
   std::array<float, kMaxChannels> vu_r{};
   std::array<float, kMaxChannels> pan{};  // 0 = left, 0.5 = centre, 1 = right
   TimePoint heard_at{};        // when the end of this buffer reaches the listener
+  std::uint64_t seeks = 0;     // position jumps by command so far; a change marks the first Frame after one
 };
 
 // One (order,row) change, sampled after a sub-block.

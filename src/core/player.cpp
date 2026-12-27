@@ -271,6 +271,7 @@ void Player::solo(const std::vector<int>& chs) {
 double Player::song_pos(openmpt::module_ext& m) const { return m.get_position_seconds() - pos_offset_; }
 
 void Player::seeked(openmpt::module_ext& m) {
+  ++seeks_;
   pos_offset_ = 0;
   end_at_start_ = false;  // libopenmpt's position is song time again after a seek
   in_tail_ = false;
@@ -456,6 +457,7 @@ int Player::render(float* out, int frames, Frame& f, PendingRow* rows, int& nrow
 #endif
   f.pos_s = std::clamp(song_pos(m), 0.0, std::max(0.0, song_->duration_s));
   f.row_start_pos_s = row_start_pos_;
+  f.seeks = seeks_;
   const bool off_song = f.order < 0 || f.order >= m.get_num_orders();
   if (in_tail_ || end_offset >= 0 || off_song) {  // past the end the module reports its restart position
     f.order = last_order_;
@@ -497,6 +499,7 @@ void Player::idle(Frame& f, PendingRow* rows, int& nrows) {
   const double dur = std::max(0.0, song_->duration_s);
   const bool same_song = f.generation == audio_gen_;
   f.generation = audio_gen_;
+  f.seeks = seeks_;
   if (on_song) {
     f.order = order;
     f.pattern = m.get_current_pattern();

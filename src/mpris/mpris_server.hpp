@@ -27,7 +27,8 @@ class MprisServer {
   // Starts the server thread, which connects to the session bus and registers
   // bus_name(). Without a bus the thread records error() and ends. Call once.
   void start();
-  // Wakes and joins the server thread. Safe to call repeatedly.
+  // Wakes and joins the server thread, promptly even if the bus does not answer
+  // or stopped reading. Safe to call repeatedly.
   void stop();
 
   // Blocks until the name is registered (true) or the server failed or was

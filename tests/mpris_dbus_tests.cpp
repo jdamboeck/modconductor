@@ -23,6 +23,8 @@ int main() { check::skip("built without MPRIS"); }
 #include <thread>
 #include <vector>
 
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -75,6 +77,8 @@ class PrivateBus {
     if (!dir_.empty()) std::filesystem::remove_all(dir_, ec);
   }
   const std::string& address() const { return address_; }
+  const std::string& dir() const { return dir_; }
+  pid_t pid() const { return pid_; }
 
  private:
   std::string dir_, address_;
@@ -364,7 +368,7 @@ void test_server(Client& client) {
 
   server.stop();
   server.stop();
-  CHECK(!client.owns());
+  CHECK(client.pump([&] { return !client.owns(); }));  // the daemon sees the disconnect in its own time
 }
 
 void test_without_bus(const std::string& address) {
@@ -380,6 +384,50 @@ void test_without_bus(const std::string& address) {
   ::setenv("DBUS_SESSION_BUS_ADDRESS", address.c_str(), 1);
 }
 
+// stop() for a server whose bus is not answering; it must not wait for the bus.
+void check_stops_promptly(MprisServer& server) {
+  const auto begin = std::chrono::steady_clock::now();
+  server.stop();
+  CHECK(std::chrono::steady_clock::now() - begin < 1s);
+}
+
+// A socket that accepts the connection (the backlog) and never says a word.
+void test_silent_bus(const std::string& dir, const std::string& address) {
+  const std::string path = dir + "/silent";
+  sockaddr_un sa{};
+  sa.sun_family = AF_UNIX;
+  REQUIRE(path.size() < sizeof sa.sun_path);
+  path.copy(sa.sun_path, path.size());
+  const int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+  REQUIRE(fd >= 0);
+  REQUIRE(::bind(fd, reinterpret_cast<const sockaddr*>(&sa), sizeof sa) == 0);
+  REQUIRE(::listen(fd, 4) == 0);
+  ::setenv("DBUS_SESSION_BUS_ADDRESS", ("unix:path=" + path).c_str(), 1);
+  MprisServer server;
+  server.start();
+  CHECK(!server.wait_ready(200ms));
+  server.publish(sample_state());
+  check_stops_promptly(server);
+  ::setenv("DBUS_SESSION_BUS_ADDRESS", address.c_str(), 1);
+  ::close(fd);
+}
+
+// The daemon freezes after startup while signals pile up.
+void test_frozen_bus(pid_t daemon) {
+  MprisServer server;
+  server.start();
+  REQUIRE(server.wait_ready(5s));
+  REQUIRE(::kill(daemon, SIGSTOP) == 0);
+  MprisState s = sample_state();
+  for (int i = 0; i < 2000; ++i) {
+    s.title = std::string(1000, 'a') + std::to_string(i);
+    server.publish(s);
+    if (i % 20 == 0) std::this_thread::sleep_for(1ms);  // let the server emit
+  }
+  check_stops_promptly(server);
+  ::kill(daemon, SIGCONT);
+}
+
 }  // namespace
 
 int main() {
@@ -391,6 +439,8 @@ int main() {
     test_server(client);
   }
   test_without_bus(bus.address());
+  test_silent_bus(bus.dir(), bus.address());
+  test_frozen_bus(bus.pid());
   return check::report();
 }
 

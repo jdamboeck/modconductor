@@ -29,7 +29,7 @@ namespace {
 constexpr const char* kPath = "/org/mpris/MediaPlayer2";
 constexpr const char* kRoot = "org.mpris.MediaPlayer2";
 constexpr const char* kPlayer = "org.mpris.MediaPlayer2.Player";
-constexpr std::uint64_t kCallTimeoutUs = 2'000'000;  // bounds the join in stop()
+constexpr std::uint64_t kCallTimeoutUs = 2'000'000;  // for the name request
 constexpr std::size_t kMaxQueued = 256;              // a client cannot grow the queue without end
 
 using Type = MprisCommand::Type;
@@ -66,6 +66,8 @@ struct MprisServer::Impl {
   MprisState view;       // its copy of `shared`, read by the property getters
   MprisState announced;  // what the last signals described
   std::uint64_t seen_version = 0;
+  bool registered = false;  // the bus name is ours
+  int name_error = 0;       // the request for it failed (negative errno)
 
   void wake() const {
     const std::uint64_t one = 1;
@@ -93,6 +95,24 @@ struct MprisServer::Impl {
       if (!message.empty()) error = std::move(message);
     }
     ready_cv.notify_all();
+  }
+
+  // --- bus name ----------------------------------------------------------------
+
+  static int on_name(sd_bus_message* m, void* data, sd_bus_error*) {
+    auto& self = *static_cast<Impl*>(data);
+    std::uint32_t result = 0;
+    if (sd_bus_message_is_method_error(m, nullptr)) {
+      self.name_error = -sd_bus_message_get_errno(m);
+    } else if (const int r = sd_bus_message_read(m, "u", &result); r < 0) {
+      self.name_error = r;
+    } else if (result != 1 && result != 4) {  // neither primary nor already owner
+      self.name_error = -EEXIST;
+    } else {
+      self.registered = true;
+      self.set_phase(Phase::Ready);
+    }
+    return 1;
   }
 
   // --- methods -----------------------------------------------------------------
@@ -247,14 +267,15 @@ struct MprisServer::Impl {
     sigfillset(&all);
     pthread_sigmask(SIG_BLOCK, &all, nullptr);  // signals belong to the UI thread
 
-    if (const int r = connect(); r < 0) {
-      set_phase(Phase::Failed, std::string("MPRIS disabled: no session bus (") + std::strerror(-r) + ")");
-    } else {
-      set_phase(Phase::Ready);
-      if (const int e = serve(); e < 0)
-        set_phase(Phase::Failed, std::string("MPRIS stopped: session bus lost (") + std::strerror(-e) + ")");
+    int r = connect();
+    if (r >= 0) r = serve();
+    if (r < 0) {
+      const char* what = registered ? "MPRIS stopped: session bus lost (" : "MPRIS disabled: no session bus (";
+      set_phase(Phase::Failed, what + std::string(std::strerror(-r)) + ")");
     }
-    bus = sd_bus_flush_close_unref(bus);
+    // Not flush_close: a bus that stopped reading would block the flush, and
+    // with it the join in stop().
+    bus = sd_bus_close_unref(bus);
   }
 };
 
@@ -321,16 +342,19 @@ int MprisServer::Impl::connect() {
   if ((r = sd_bus_add_object_vtable(bus, nullptr, kPath, kPlayer, player, this)) < 0) return r;
   refresh();
   announced = view;
-  return sd_bus_request_name(bus, MprisServer::bus_name().c_str(), 0);
+  // Nothing here may wait for the bus: only serve()'s poll() also watches
+  // wake_fd, so only there can stop() interrupt a bus that does not answer.
+  return sd_bus_request_name_async(bus, nullptr, MprisServer::bus_name().c_str(), 0, &Impl::on_name, this);
 }
 
 // Runs until stop() (returns 0) or a bus error (returns it).
 int MprisServer::Impl::serve() {
   while (!quit.load(std::memory_order_acquire)) {
     refresh();
-    announce();
+    if (registered) announce();  // before that, no client knows the name
     int r = sd_bus_process(bus, nullptr);
     if (r < 0) return r;
+    if (name_error < 0) return name_error;
     if (r > 0) continue;
 
     const int fd = sd_bus_get_fd(bus);

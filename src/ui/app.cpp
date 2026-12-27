@@ -118,14 +118,13 @@ MprisState MprisStateBuilder::update(const FrameModel& m) {
   if (snap.song_generation != generation_) {
     generation_ = snap.song_generation;
     have_position_ = false;
-    seek_heard_at_.reset();
   }
 
   if (snap.has_song) {
     // The swapped-in song's file: during a load the session is already ahead.
     const auto id = m.shown ? m.shown : m.session.playing();
     const Track* t = id ? m.session.track(*id) : nullptr;
-    const auto text = [](const std::string& raw) { return clean_title(sanitize_utf8(raw)); };
+    const auto text = [](const std::string& raw) { return mpris_text(clean_title(sanitize_utf8(raw))); };
     if (m.song) {
       s.title = text(m.song->title);
       s.artist = text(m.song->artist);
@@ -138,27 +137,19 @@ MprisState MprisStateBuilder::update(const FrameModel& m) {
     }
   }
 
-  // A seek is logged as a discontinuity row, heard up to one buffer before the
-  // Frame that carries the new position: wait for that Frame.
-  if (have_position_) {
-    for (const RowEvent& r : snap.rows) {
-      if (r.discontinuity && r.generation == generation_) seek_heard_at_ = r.heard_at;
-    }
-  }
   if (snap.has_song && snap.has_frame) {
     const double pos = snap.frame.pos_s;
     if (have_position_) {
       const double moved = pos - position_s_;
       const double passed = std::chrono::duration<double>(m.now - at_).count();
-      bool jumped = moved < -kBackwardJumpS || moved > passed + kForwardJumpS;
-      if (seek_heard_at_ && snap.frame.heard_at >= *seek_heard_at_) {
-        jumped = true;
-        seek_heard_at_.reset();
-      }
-      if (jumped) ++seek_serial_;
+      // The Player counts its seeks into the Frame, so a seek too small to see
+      // in the position is reported with the Frame that carries it.
+      const bool seeked = snap.frame.seeks != seeks_;
+      if (seeked || moved < -kBackwardJumpS || moved > passed + kForwardJumpS) ++seek_serial_;
     }
     have_position_ = true;
     position_s_ = pos;
+    seeks_ = snap.frame.seeks;
     at_ = m.now;
     s.position_us = toUs(pos);
     if (s.length_us > 0) s.position_us = std::min(s.position_us, s.length_us);

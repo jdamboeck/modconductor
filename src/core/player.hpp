@@ -226,6 +226,7 @@ class Player {
   int restart_order_ = -1, restart_row_ = -1;  // where libopenmpt rewound at the end, if seen (pre-0.8 fallback)
   double pos_offset_ = 0;      // libopenmpt position minus song time (grows per loop)
   bool end_at_start_ = false;  // a seek reached the end: the end is heard at offset 0
+  std::uint64_t seeks_ = 0;    // counts seeked(); copied into each Frame, never reset
   std::bitset<kMaxChannels> audio_mute_;
   std::array<float, kMaxChannels> pan_hold_{};
   bool render_failed_ = false;  // render()/idle() threw for audio_gen_: do not call them again

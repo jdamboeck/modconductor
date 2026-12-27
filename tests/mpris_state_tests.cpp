@@ -1,14 +1,23 @@
 // MPRIS without D-Bus: the mapping from a frame's model to MprisState, the
 // translation of MprisCommands into Commands calls, and the string helpers.
 
+#include <atomic>
 #include <chrono>
+#include <filesystem>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <vector>
 
+#include <unistd.h>
+
+#include "core/audio_output.hpp"
 #include "core/cli_args.hpp"
+#include "core/loaded_song.hpp"
+#include "core/player.hpp"
 #include "mpris_fakes.hpp"
 #include "support/check.hpp"
+#include "support/make_module.hpp"
 #include "ui/app.hpp"
 #include "ui/frame_model.hpp"
 
@@ -120,6 +129,9 @@ void test_mapping() {
   CHECK_EQ(s.length_us, 100'000'000);
   CHECK_EQ(s.position_us, 0);
 
+  info->title = "bad \xEF\xBF\xBE title";
+  CHECK_EQ(builder.update(m).title, std::string("bad ? title"));
+
   info->title.clear();
   info->artist = "someone";
   s = builder.update(m);
@@ -142,15 +154,6 @@ void test_mapping() {
     m.snap.rows.clear();
     return out;
   };
-  const auto discontinuity = [&](int ms) {
-    RowEvent r;
-    r.generation = m.snap.song_generation;
-    r.discontinuity = true;
-    r.heard_at = at(ms);
-    m.snap.rows.push_back(r);
-  };
-
-  discontinuity(0);  // the start row of a new song is not a seek
   s = frame(0, 10.0);
   CHECK_EQ(s.position_us, 10'000'000);
   const std::uint64_t base = s.seek_serial;
@@ -160,15 +163,27 @@ void test_mapping() {
   CHECK_EQ(frame(1150, 2.0).seek_serial, base + 2);   // backward: a loop wrap
   CHECK_EQ(frame(9000, 2.0).seek_serial, base + 2);   // frozen (device lost) is no jump
 
-  // A small seek: the row arrives a tick before the Frame with the new position.
-  discontinuity(9030);
-  m.now = at(9040);
-  CHECK_EQ(builder.update(m).seek_serial, base + 2);
+  // A small seek: its discontinuity row can be heard before the Frame with the
+  // new position, and is dated at or just before the previous Frame's heard_at.
+  // Only that new Frame (the next seek count) reports it, with the new position.
+  for (const int row_ms : {8998, 9000, 9002}) {
+    RowEvent r;
+    r.generation = m.snap.song_generation;
+    r.discontinuity = true;
+    r.heard_at = at(row_ms);
+    m.snap.rows = {r};
+    m.now = at(9040);
+    m.snap.frame.heard_at = at(9000);
+    CHECK_EQ(builder.update(m).seek_serial, base + 2);
+  }
   m.snap.rows.clear();
-  s = frame(9050, 2.1);
+  m.snap.frame.seeks = 1;
+  s = frame(9050, 2.3);
   CHECK_EQ(s.seek_serial, base + 3);
-  CHECK_EQ(s.position_us, 2'100'000);
-  CHECK_EQ(frame(9100, 2.15).seek_serial, base + 3);
+  CHECK_EQ(s.position_us, 2'300'000);
+  CHECK_EQ(frame(9100, 2.35).seek_serial, base + 3);
+  m.snap.frame.seeks = 2;  // counted and visible in the position: one Seeked
+  CHECK_EQ(frame(9150, 30.0).seek_serial, base + 4);
 
   CHECK_EQ(frame(200000, 150.0).position_us, 100'000'000);  // clamped to the length
 
@@ -181,8 +196,66 @@ void test_mapping() {
   CHECK_EQ(frame(200150, 100.0).length_us, 0);
 }
 
+// The real Player: every small seek is reported once, with the new position.
+void test_player_seeks() {
+  test::ModuleSpec spec;
+  spec.orders = {0};
+  spec.patterns.resize(1);
+  const std::filesystem::path path =
+      std::filesystem::temp_directory_path() / ("mpris-seek-" + std::to_string(::getpid()) + ".mod");
+  test::write_file(path, test::make_module(spec));
+
+  std::int64_t clock_us = 0;
+  auto output = std::make_unique<ManualAudioOutput>(0.1);
+  ManualAudioOutput& out = *output;
+  std::atomic<std::int64_t> clock{0};  // read by the audio thread
+  PlayerOptions options;
+  options.clock = [&clock] { return TimePoint{} + std::chrono::microseconds(clock.load()); };
+  Player player(std::move(output), std::move(options));
+  player.swap(LoadedSong::open(path.string()));
+  std::filesystem::remove(path);
+
+  Session session(mpris_test::tracks(1));
+  MprisStateBuilder builder;
+  FrameModel m;
+  m.session = SessionView(&session);
+  const auto tick = [&] {
+    out.step(1);
+    clock_us += 21'333;
+    clock = clock_us;
+    m.now = TimePoint{} + std::chrono::microseconds(clock_us);
+    m.snap = player.snapshot(m.now);
+    return builder.update(m);
+  };
+  MprisState s;
+  for (int i = 0; i < 100; ++i) s = tick();
+  REQUIRE(m.snap.has_frame);
+  for (const bool paused : {false, true}) {
+    if (paused) player.toggle_pause();
+    for (int i = 0; i < 20; ++i) s = tick();
+    const std::uint64_t before = s.seek_serial;
+    const std::int64_t from = s.position_us;
+    player.seek_seconds(0.3);
+    int reports = 0;
+    std::int64_t reported = 0;
+    std::uint64_t serial = before;
+    for (int i = 0; i < 20; ++i) {
+      s = tick();
+      if (s.seek_serial != serial) {
+        ++reports;
+        reported = s.position_us;
+        serial = s.seek_serial;
+      }
+    }
+    CHECK_EQ(reports, 1);
+    CHECK(reported > from + 250'000);
+  }
+}
+
 void test_strings_and_cli() {
   CHECK_EQ(mpris_file_url("/tmp/a b/#1%\xc3\xa9.xm"), std::string("file:///tmp/a%20b/%231%25%C3%A9.xm"));
+  CHECK_EQ(mpris_text("a\xEF\xBF\xBE" "b\xEF\xB7\x90\xF4\x8F\xBF\xBF"), std::string("a?b??"));
+  CHECK_EQ(mpris_text("\xC3\xA9 \xEF\xBF\xBD \xF0\x9F\x8E\xB5"), std::string("\xC3\xA9 \xEF\xBF\xBD \xF0\x9F\x8E\xB5"));
   CHECK_EQ(mpris_track_path(12), std::string("/org/modconductor/track/12"));
   CHECK(mpris_track_generation("/org/modconductor/track/12") == 12u);
   CHECK(!mpris_track_generation("/org/modconductor/track/"));
@@ -202,6 +275,7 @@ void test_strings_and_cli() {
 int main() {
   test_commands();
   test_mapping();
+  test_player_seeks();
   test_strings_and_cli();
   return check::report();
 }
