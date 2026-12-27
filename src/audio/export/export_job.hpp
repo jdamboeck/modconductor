@@ -36,8 +36,8 @@
 
 namespace modconductor {
 
-// What to do when the target file exists. Ask stops in NeedsDecision;
-// KeepBoth writes name_2.ext (then _3, ...).
+// What to do when the target file exists. Ask stops in NeedsDecision (also when
+// the file appears during the render; the job is then rendered again); KeepBoth writes name_2.ext (then _3, ...).
 enum class OverwritePolicy { Ask, KeepBoth, Overwrite, Skip };
 
 struct ExportRequest {

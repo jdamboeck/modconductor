@@ -1,5 +1,5 @@
-// 16-bit PCM RIFF/WAVE. The header goes out with zero sizes and is patched in
-// finish().
+// 16-bit PCM RIFF/WAVE. The header goes out describing an empty data chunk and
+// is patched in finish().
 
 #include <array>
 #include <cerrno>
@@ -38,7 +38,7 @@ class WavWriter final : public PartFileWriter {
   bool write_header(std::string& err) {
     std::array<unsigned char, kHeaderBytes> h{};
     std::memcpy(&h[0], "RIFF", 4);
-    put_le(&h[4], data_bytes_ ? static_cast<std::uint32_t>(36 + data_bytes_) : 0, 4);
+    put_le(&h[4], static_cast<std::uint32_t>(36 + data_bytes_), 4);
     std::memcpy(&h[8], "WAVEfmt ", 8);
     put_le(&h[16], 16, 4);         // fmt chunk size
     put_le(&h[20], 1, 2);          // PCM

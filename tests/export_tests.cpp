@@ -138,6 +138,12 @@ void test_wav(const fs::path& dir) {
   const auto pcm = wav_samples(one);
   CHECK_EQ(pcm[0], std::int16_t{32767});
   CHECK_EQ(pcm[1], std::int16_t{-32768});
+
+  // No frames at all still gives a valid header.
+  const std::string empty = encode(ExportFormat::Wav, dir / "empty.wav", {}, false);
+  REQUIRE(empty.size() == 44);
+  CHECK_EQ(le(empty, 4, 4), 36u);
+  CHECK_EQ(le(empty, 40, 4), 0u);
 }
 
 void test_abort(const fs::path& dir) {
@@ -386,12 +392,14 @@ void await_idle(const ExportQueue& q) {
 struct Gate {
   std::atomic<bool> open{false};
   std::atomic<int> started{0};
+  std::atomic<int> renders{0};  // render() calls over all sources
 };
 
 class GatedSource final : public RenderSource {
  public:
   GatedSource(std::shared_ptr<const Bytes> b, std::shared_ptr<Gate> g) : inner_(*b), gate_(std::move(g)) {}
   std::size_t render(int rate, std::size_t frames, float* lr) override {
+    ++gate_->renders;
     if (first_) {
       first_ = false;
       ++gate_->started;
@@ -549,6 +557,17 @@ void test_order_and_cancel(const fs::path& dir, const fs::path& mod) {
     CHECK_EQ(index_at_build[1].load(), 2u);
     CHECK_EQ(index_at_build[2].load(), 4u);
   }
+  {  // a running job stops within one block: no render() after the one in flight
+    auto gate = std::make_shared<Gate>();
+    ExportQueue q(gated(gate));
+    const auto a = q.enqueue(request(mod, dir / "block.wav"));
+    await([&] { return gate->started == 1; });
+    q.cancel(a);
+    gate->open = true;
+    CHECK(finished(a) == ExportState::Cancelled);
+    CHECK_EQ(gate->renders.load(), 1);
+    CHECK(!fs::exists(dir / "block.wav"));
+  }
   {  // cancel_all stops the queue, which stays usable
     auto gate = std::make_shared<Gate>();
     ExportQueue q(gated(gate));
@@ -642,16 +661,33 @@ void test_overwrite(const fs::path& dir, const fs::path& mod) {
     CHECK(finished(d) == ExportState::Cancelled);
     await_idle(q);
   }
-  {  // a file that appears during the render is not replaced
+  {  // a file that appears during the render is asked about, not replaced
     auto gate = std::make_shared<Gate>();
     ExportQueue g(gated(gate));
     const auto a = g.enqueue(request(mod, dir / "late.wav"));
     await([&] { return gate->started == 1; });
     spit(dir / "late.wav", "someone else's");
     gate->open = true;
+    await_state(a, ExportState::NeedsDecision);
+    CHECK(a->target == dir / "late.wav");
+    CHECK(no_part_files(dir));
+    g.resolve(OverwritePolicy::KeepBoth);
     CHECK(finished(a) == ExportState::Done);
     CHECK(a->output == dir / "late_2.wav");
     CHECK_EQ(slurp(dir / "late.wav"), std::string("someone else's"));
+  }
+  {  // the same with KeepBoth renames without asking
+    auto gate = std::make_shared<Gate>();
+    ExportQueue g(gated(gate));
+    ExportRequest r = request(mod, dir / "late_keep.wav");
+    r.overwrite = OverwritePolicy::KeepBoth;
+    const auto a = g.enqueue(r);
+    await([&] { return gate->started == 1; });
+    spit(dir / "late_keep.wav", "someone else's");
+    gate->open = true;
+    CHECK(finished(a) == ExportState::Done);
+    CHECK(a->output == dir / "late_keep_2.wav");
+    CHECK_EQ(slurp(dir / "late_keep.wav"), std::string("someone else's"));
   }
   {  // never onto the input
     const fs::path in = dir / "self.wav";
@@ -765,6 +801,31 @@ void test_cli_ignored_signals(const std::string& exe, const fs::path& dir) {
   CHECK(fs::exists(cwd / "out.wav"));
 }
 
+// A signal cancels --export: non-zero exit, neither the file nor its part.
+void test_cli_signal_cancels(const std::string& exe, const fs::path& dir) {
+  for (const int sig : {SIGINT, SIGTERM}) {
+    const fs::path cwd = dir / ("signal" + std::to_string(sig));
+    fs::create_directory(cwd);
+    test::write_file(cwd / "long.mod", test_module(128));
+    const pid_t pid = fork();
+    REQUIRE(pid >= 0);
+    if (pid == 0) {
+      std::signal(sig, SIG_DFL);  // the test itself may run with it ignored
+      if (chdir(cwd.c_str()) != 0) _exit(127);
+      execl(exe.c_str(), exe.c_str(), "--export", "out.wav", "long.mod", static_cast<char*>(nullptr));
+      _exit(127);
+    }
+    await([&] { return fs::exists(cwd / "out.wav.part") || fs::exists(cwd / "out.wav"); });
+    CHECK(!fs::exists(cwd / "out.wav"));  // still rendering when the signal arrives
+    kill(pid, sig);
+    int status = 0;
+    REQUIRE(waitpid(pid, &status, 0) == pid);
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 1);
+    CHECK(!fs::exists(cwd / "out.wav"));
+    CHECK(no_part_files(cwd));
+  }
+}
+
 void test_cli(const std::string& exe, const fs::path& dir, const Bytes& bytes) {
   const fs::path cwd = dir / "cli";
   fs::create_directory(cwd);
@@ -817,6 +878,7 @@ int main(int argc, char** argv) {
   test_write_failure(dir, mod);
   test_cli(argv[1], dir, bytes);
   test_cli_ignored_signals(argv[1], dir);
+  test_cli_signal_cancels(argv[1], dir);
 
   std::error_code ec;
   fs::remove_all(dir, ec);

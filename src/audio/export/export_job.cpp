@@ -172,8 +172,10 @@ ExportJob::Result ExportJob::attempt(const RenderSourceFactory& sources, const W
   if (cancelled()) return Result::Cancelled;
 
   // The target may have appeared while rendering; only Overwrite replaces it.
+  // Ask discards the part file and renders again once answered.
   fs::path target = st.target;
   if (request_.overwrite != OverwritePolicy::Overwrite && exists_at(target)) {
+    if (request_.overwrite == OverwritePolicy::Ask) return Result::NeedsDecision;
     if (request_.overwrite == OverwritePolicy::Skip) return Result::Skipped;
     target = next_free_name(request_.output);
     writer->set_target(target);
