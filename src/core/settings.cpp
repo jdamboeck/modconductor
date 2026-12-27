@@ -217,6 +217,14 @@ void Settings::set(std::string_view key, std::string_view value) {
   values_[std::string(key)] = std::move(v);
 }
 
+std::map<std::string, std::string> Settings::effect_impls() const {
+  constexpr std::string_view prefix = "effect.";
+  std::map<std::string, std::string> out;
+  for (auto it = values_.lower_bound(prefix); it != values_.end() && it->first.starts_with(prefix); ++it)
+    if (it->first.size() > prefix.size()) out.insert(*it);
+  return out;
+}
+
 void Settings::set_favorites(std::vector<fs::path> paths) { favorites_ = std::move(paths); }
 
 bool Settings::write_atomic(const fs::path& path, std::string_view contents) {
