@@ -204,8 +204,7 @@ class EffectRegistry { add(id, impl, factory); create(id) → impl chosen by set
 - **AudioGraph:** `master_module` + a stem module per channel group that has a chain (the same
   file bytes, all channels muted except the group). The master mutes the channels a stem owns.
   `out = MasterChain(master + Σ GroupChain_g(stem_g))`. All instances read the same frame
-  count every buffer. Seek, pause and mute go to every instance. A new stem starts at
-  `set_position_seconds(master_pos)`. VU/pan for a channel come from whichever instance owns it.
+  count every buffer. Seek, pause and mute go to every instance. A new stem (and a replacement master) is built by **replaying the song's seek and mute history** on a worker and swapped in at one buffer boundary (stem spike, `docs/plan/stem-spike.md`); a running instance's ownership mutes are never flipped. VU/pan for a channel come from whichever instance owns it.
   Stems are created and destroyed off the audio thread, then swapped in.
 - Persistence: `~/.config/modconductor/effects`, keyed by file path; group targets stored as
   channel ranges.
@@ -308,6 +307,14 @@ An external source-level review of `main` (at #66) was checked against the code.
 - **Threading:** the D-Bus connection runs on its own thread and never touches Player, Session or libopenmpt. Method calls become commands that the UI thread drains each tick through the existing `Commands` interface. The UI thread publishes an `MprisState` copy each tick, and the server answers property reads and emits signals from it.
 - Disabled quietly without a session bus, with `--no-mpris`, and in `--export` mode.
 - Not scheduled yet; it touches only `src/mpris/`, the app wiring, the CLI and the build.
+
+
+### Stem spike results (added 2026-12-27, #71)
+- Summing instances is exact; CPU is small (7 stems: about 73 us per 21 ms buffer). The report is `docs/plan/stem-spike.md`.
+- #27 builds stems and replacement masters **by replay** of the song's seek and mute history, never by seeking a new instance or flipping mutes on a running one. All instances seek together on a user seek.
+- **User mute** becomes channel volume 0 on MOD, XM and S3M (silent at once, exact on unmute; muted channels report VU 0). IT keeps the mute status and may blip. This is folded into #27.
+- **S3M:** ownership by volume 0; S3M songs with `Mxx` play as one instance (no group effects, the master chain still works).
+- IT random volume, pan and vibrato features differ per instance, so adding or removing a stem can audibly change sounding notes on such modules.
 
 
 **Stage order from here:** H (#68 + #69, then #70) → D (#23 + #24) → E1 (#25 + #29, then #71) → E2 (#26 + #27) → E3 (#28) → F (#30 + #31) → G (#72).
