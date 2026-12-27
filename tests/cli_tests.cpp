@@ -96,6 +96,29 @@ int main() {
     CHECK(c.inputs.front() == fs::path("-"));
   }
 
+  // --- --export ------------------------------------------------------------------------
+  {
+    const CliArgs a = parse({"--export", "out.flac", "song.xm"});
+    CHECK(a.action == CliAction::Export);
+    CHECK(a.export_output == fs::path("out.flac"));
+    REQUIRE(a.inputs.size() == 1);
+    CHECK(a.inputs[0] == fs::path("song.xm"));
+    CHECK(!a.overwrite);
+    CHECK_EQ(cli_exit_code(a), 0);
+    const CliArgs b = parse({"song.xm", "--overwrite", "--export", "out.wav"});
+    CHECK(b.action == CliAction::Export);
+    CHECK(b.overwrite);
+    CHECK(parse({"--export", "out.wav", "--", "-x.mod"}).action == CliAction::Export);
+    CHECK(parse({"--export"}).action == CliAction::Error);
+    CHECK(parse({"--export", "--overwrite", "a.mod"}).action == CliAction::Error);
+    CHECK(parse({"--export", "out.wav"}).action == CliAction::Error);
+    CHECK(parse({"--export", "out.wav", "a.mod", "b.mod"}).action == CliAction::Error);
+    CHECK(parse({"--export", "a.wav", "--export", "b.wav", "a.mod"}).action == CliAction::Error);
+    CHECK(parse({"--overwrite", "a.mod"}).action == CliAction::Error);
+    CHECK(parse({"--export", "out.wav", "--help"}).action == CliAction::Help);
+    CHECK(cli_usage().find("--export OUT [--overwrite] SONG") != std::string::npos);
+  }
+
   // --- argc/argv overload skips the program name ----------------------------------------
   {
     const char* argv[] = {"modconductor", "--no-recursive", "x.it"};
