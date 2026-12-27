@@ -1,11 +1,17 @@
 #include "core/cli_args.hpp"
 
+#include <utility>
+
 namespace modconductor {
 
 CliArgs parse_cli_args(std::span<const std::string_view> args) {
   CliArgs out;
-  bool help = false, version = false, options_done = false;
-  for (const std::string_view a : args) {
+  bool help = false, version = false, options_done = false, exporting = false;
+  const auto fail = [&out](std::string message) {
+    if (out.error.empty()) out.error = std::move(message);
+  };
+  for (std::size_t i = 0; i < args.size(); ++i) {
+    const std::string_view a = args[i];
     if (!options_done && a.size() > 1 && a.front() == '-') {
       if (a == "--") {
         options_done = true;
@@ -15,21 +21,38 @@ CliArgs parse_cli_args(std::span<const std::string_view> args) {
         help = true;
       } else if (a == "--version") {
         version = true;
-      } else if (out.error.empty()) {
-        out.error = "unknown option '" + std::string(a) + "'";
+      } else if (a == "--overwrite") {
+        out.overwrite = true;
+      } else if (a == "--export") {
+        const bool has_value = i + 1 < args.size() && !args[i + 1].empty() &&
+                               (args[i + 1].size() == 1 || args[i + 1].front() != '-');
+        if (!has_value) {
+          fail("--export needs an output file");
+          continue;
+        }
+        if (exporting) fail("--export given twice");
+        exporting = true;
+        out.export_output = std::string(args[++i]);
+      } else {
+        fail("unknown option '" + std::string(a) + "'");
       }
       continue;
     }
     out.inputs.emplace_back(std::string(a));
   }
   out.explicit_inputs = !out.inputs.empty();
+  if (exporting && out.inputs.size() != 1) fail("--export needs exactly one song");
+  if (!exporting && out.overwrite) fail("--overwrite is only valid with --export");
   if (out.inputs.empty()) out.inputs.emplace_back(".");
+  if ((help || version) && out.error == "--export needs exactly one song") out.error.clear();
   if (!out.error.empty()) {
     out.action = CliAction::Error;
   } else if (help) {
     out.action = CliAction::Help;
   } else if (version) {
     out.action = CliAction::Version;
+  } else if (exporting) {
+    out.action = CliAction::Export;
   }
   return out;
 }
@@ -44,12 +67,15 @@ int cli_exit_code(const CliArgs& args) { return args.action == CliAction::Error 
 
 std::string cli_usage() {
   return "usage: modconductor [--no-recursive] [FILE|DIR]...\n"
+         "       modconductor --export OUT [--overwrite] SONG\n"
          "\n"
          "Terminal tracker-module player (MOD/XM/S3M/IT...).\n"
          "Plays the modules found in the given files and directories, or in the\n"
          "current directory when none are given.\n"
          "\n"
          "  --no-recursive  do not descend into subdirectories\n"
+         "  --export OUT    render SONG to OUT (.wav, .flac or .mp3) without playing it\n"
+         "  --overwrite     with --export: replace OUT instead of writing OUT_2\n"
          "  --version       print the version and exit\n"
          "  -h, --help      print this help and exit\n"
          "  --              end of options\n";

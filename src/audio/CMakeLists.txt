@@ -1,6 +1,11 @@
 # modconductor_audio: effects DSP and WAV/FLAC/MP3 writers.
 add_library(modconductor_audio STATIC
-    audio_exporter.cpp
+    export/writer.cpp
+    export/wav_writer.cpp
+    export/flac_writer.cpp
+    export/mp3_writer.cpp
+    export/render_source.cpp
+    export/export_job.cpp
     # 7.1: effect API, registry, chain and built-in effects
     effect_registry.cpp
     effect_chain.cpp

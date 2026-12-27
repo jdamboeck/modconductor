@@ -1,9 +1,10 @@
 #pragma once
 
 // Command-line parsing for the modconductor executable. Pure: no I/O, no
-// process exit, so cli_tests can cover it. 9.1 adds --export later.
+// process exit, so cli_tests can cover it.
 //
 //   modconductor [--no-recursive] [FILE|DIR]...
+//   modconductor --export OUT [--overwrite] SONG
 //   modconductor --help | -h
 //   modconductor --version
 //
@@ -19,7 +20,7 @@
 
 namespace modconductor {
 
-enum class CliAction { Run, Help, Version, Error };
+enum class CliAction { Run, Export, Help, Version, Error };
 
 struct CliArgs {
   CliAction action = CliAction::Run;
@@ -29,6 +30,9 @@ struct CliArgs {
   std::vector<std::filesystem::path> inputs;
   // True when the inputs were given explicitly (false for the implicit ".").
   bool explicit_inputs = false;
+  // CliAction::Export: inputs holds exactly the one song.
+  std::filesystem::path export_output;
+  bool overwrite = false;  // --overwrite: replace export_output if it exists
   std::string error;  // CliAction::Error only, e.g. "unknown option '--frobnicate'"
 };
 
@@ -36,7 +40,7 @@ struct CliArgs {
 CliArgs parse_cli_args(std::span<const std::string_view> args);
 CliArgs parse_cli_args(int argc, const char* const* argv);  // skips argv[0]
 
-// 0 for Run, Help and Version, 2 for Error.
+// 0 for Run, Export, Help and Version, 2 for Error.
 int cli_exit_code(const CliArgs& args);
 
 // The usage text printed by --help and after an unknown option.

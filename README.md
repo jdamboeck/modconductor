@@ -17,8 +17,13 @@ are filled in M2-M5. See the milestones and the pinned "Roadmap" issue for progr
 
 ```sh
 modconductor [--no-recursive] [FILE|DIR]...
+modconductor --export OUT [--overwrite] SONG
 modconductor --help | --version
 ```
+
+`--export song.flac song.xm` renders one module to `.wav`, `.flac` or `.mp3` without an audio
+device (Ctrl+C cancels). An existing file is kept and the export goes to `song_2.flac`, unless
+`--overwrite` is given.
 
 Files and directories from the arguments (or the current directory) are scanned recursively
 into the playlist before playback starts; `--no-recursive` scans only the top level. Ctrl+C
@@ -44,7 +49,7 @@ Global keys of the Conductor (the focused panel adds its own, shown in the botto
 Click an order on the seek bar to jump to it, or drag along it to seek.
 
 Exit codes: 0 on a normal quit, 1 when no modules are found, the audio output cannot be
-opened or no track can be loaded, 2 for an unknown option.
+opened, no track can be loaded or an export fails, 2 for invalid options.
 
 ## Dependencies
 

@@ -4,7 +4,14 @@
 // Order matters: the scan runs before audio or the terminal is opened, so its
 // stderr progress line is visible and "no modules found" never touches
 // PortAudio.
+//
+// --export branches off before the scan: one file is rendered through an
+// ExportQueue, with no PortAudio, terminal UI or settings.
 
+#include <array>
+#include <chrono>
+#include <csignal>
+#include <cstdint>
 #include <cstdio>
 #include <exception>
 #include <filesystem>
@@ -13,13 +20,19 @@
 #include <span>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <utility>
 #include <vector>
 
+#include <sys/ioctl.h>
+#include <unistd.h>
+
+#include "audio/export/export_job.hpp"
 #include "core/audio_output.hpp"
 #include "core/cli_args.hpp"
 #include "core/library.hpp"
 #include "core/player.hpp"
+#include "core/quit_signals.hpp"
 #include "core/session.hpp"
 #include "core/settings.hpp"
 #include "ui/app.hpp"
@@ -46,6 +59,120 @@ std::optional<TrackId> find_track(const Session& session, const fs::path& arg) {
   return std::nullopt;
 }
 
+// A file name made safe for one terminal line: invalid UTF-8 and C0/C1
+// controls become '?'; longer than max_cols keeps the tail.
+std::string printable(const fs::path& path, std::size_t max_cols = std::string::npos) {
+  const std::string s = sanitize_utf8(path.string());
+  std::string out;
+  for (std::size_t i = 0; i < s.size(); ++i) {
+    const auto u = static_cast<unsigned char>(s[i]);
+    if (u < 0x20 || u == 0x7F) {
+      out += '?';
+    } else if (u == 0xC2 && i + 1 < s.size() && static_cast<unsigned char>(s[i + 1]) <= 0x9F) {
+      out += '?';
+      ++i;
+    } else {
+      out += s[i];
+    }
+  }
+  if (out.size() <= max_cols) return out;
+  std::size_t start = out.size() - (max_cols > 2 ? max_cols - 2 : 0);
+  while (start < out.size() && (static_cast<unsigned char>(out[start]) & 0xC0) == 0x80) ++start;
+  return ".." + out.substr(start);
+}
+
+std::size_t stderr_columns() {
+  winsize ws{};
+  if (ioctl(STDERR_FILENO, TIOCGWINSZ, &ws) == 0 && ws.ws_col > 0) return ws.ws_col;
+  return 80;
+}
+
+int export_error(const std::string& message) {
+  // Messages can carry file names.
+  std::fprintf(stderr, "modconductor: %s\n", printable(message).c_str());
+  return 1;
+}
+
+// Signals that were ignored on entry (nohup, a background shell job). The
+// export must keep ignoring them rather than be cancelled by them.
+class IgnoredSignals {
+ public:
+  IgnoredSignals() {
+    for (std::size_t i = 0; i < kSignals.size(); ++i) {
+      struct sigaction current {};
+      ignored_[i] = sigaction(kSignals[i], nullptr, &current) == 0 && current.sa_handler == SIG_IGN;
+    }
+  }
+  // Call after installing handlers.
+  void reapply() const {
+    for (std::size_t i = 0; i < kSignals.size(); ++i) {
+      if (ignored_[i]) std::signal(kSignals[i], SIG_IGN);
+    }
+  }
+
+ private:
+  static constexpr std::array<int, 4> kSignals{SIGINT, SIGHUP, SIGTERM, SIGQUIT};
+  std::array<bool, kSignals.size()> ignored_{};
+};
+
+int run_export(const CliArgs& args) {
+  const fs::path& input = args.inputs.front();
+  const auto format = format_from_path(args.export_output);
+  if (!format) {
+    return export_error("unknown export format '" + args.export_output.string() +
+                        "' (use .wav, .flac or .mp3)");
+  }
+  if (!format_available(*format)) return export_error(unavailable_reason(*format));
+  std::error_code ec;
+  if (!fs::is_regular_file(input, ec)) return export_error("cannot open " + input.string());
+
+  ExportRequest request;
+  request.input = input;
+  request.output = args.export_output;
+  request.format = *format;
+  request.overwrite = args.overwrite ? OverwritePolicy::Overwrite : OverwritePolicy::KeepBoth;
+
+  const IgnoredSignals ignored;
+  ScopedSigintCancel sigint;
+  QuitSignals signals;  // SIGHUP/SIGTERM/SIGQUIT also remove the partial file
+  ignored.reapply();
+  const bool tty = isatty(STDERR_FILENO) != 0;
+  const std::size_t name_cols = stderr_columns() > 40 ? (stderr_columns() - 22) / 2 : 9;
+
+  ExportQueue queue;
+  const auto status = queue.enqueue(std::move(request));
+  bool line_open = false;
+  ExportState state;
+  while (!is_terminal(state = status->state.load(std::memory_order_acquire))) {
+    if (state == ExportState::Paused) break;  // write failure
+    if (sigint.cancelled() || QuitSignals::pending() != 0) queue.cancel_all();
+    if (tty) {
+      std::fprintf(stderr, "\r\x1b[Kexporting %d%% · %s → %s",
+                   static_cast<int>(status->progress() * 100.0),
+                   printable(input.filename(), name_cols).c_str(),
+                   printable(args.export_output.filename(), name_cols).c_str());
+      std::fflush(stderr);
+      line_open = true;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  }
+  if (line_open) std::fputs("\r\x1b[K", stderr);
+
+  switch (state) {
+    case ExportState::Done:
+      std::fprintf(stderr, "exported %s → %s\n", printable(input.filename()).c_str(),
+                   printable(status->output).c_str());
+      return 0;
+    case ExportState::Cancelled:
+      return export_error("export cancelled");
+    default: {
+      const std::string message = "export failed: " + status->error;
+      queue.cancel_all();
+      return export_error(message);
+    }
+  }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -61,6 +188,8 @@ int main(int argc, char** argv) {
     case CliAction::Error:
       std::fprintf(stderr, "modconductor: %s\n%s", args.error.c_str(), cli_usage().c_str());
       return cli_exit_code(args);
+    case CliAction::Export:
+      return run_export(args);
     case CliAction::Run:
       break;
   }

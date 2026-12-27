@@ -66,6 +66,15 @@ add_test(NAME architecture_check
         "-DCORE_LINKS=${_core_links}"
         -P ${PROJECT_SOURCE_DIR}/cmake/check_architecture.cmake)
 
+# --- Export (9.1) ----------------------------------------------------------
+# export_tests also drives the executable's --export, so it gets its path.
+add_executable(export_tests export_tests.cpp)
+target_link_libraries(export_tests PRIVATE
+    modconductor_test_support modconductor_audio modconductor_warnings)
+add_test(NAME export_tests COMMAND export_tests $<TARGET_FILE:modconductor>)
+set_tests_properties(export_tests PROPERTIES SKIP_RETURN_CODE 77)
+modconductor_add_test(export_song_tests SOURCES export_song_tests.cpp LIBS modconductor_audio NEEDS_SONG)
+
 # --- Stage A2 targets (pre-registered; the owning issues fill the sources) -
 modconductor_add_test(player_tests      SOURCES player_tests.cpp      LIBS modconductor_core)
 modconductor_add_test(library_tests     SOURCES library_tests.cpp     LIBS modconductor_core)
