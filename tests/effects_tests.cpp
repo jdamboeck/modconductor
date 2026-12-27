@@ -9,6 +9,7 @@
 #include <limits>
 #include <memory>
 #include <new>
+#include <numbers>
 #include <random>
 #include <string>
 #include <thread>
@@ -241,6 +242,44 @@ void test_legacy_equivalence() {
     for (std::size_t i = 0; i < out.size(); ++i) worst = std::max(worst, std::fabs(out[i] - expected[i]));
     std::cout << "legacy " << ref.id << ": max difference " << worst << "\n";
     CHECK(worst <= 1e-5f);
+  }
+}
+
+// The reference windows end at 0.53 s; over a longer run the LFO has to follow the
+// original recurrence bit for bit, or the delay indices drift apart.
+void test_lfo_matches_legacy() {
+  constexpr double kTwoPi = 2.0 * std::numbers::pi;
+  for (const float hz : {0.4f, 0.5f, 0.7f, 1.1f}) {
+    const float inc = static_cast<float>(kTwoPi * hz / 48000);
+    CHECK_EQ(fx::Lfo::increment(hz, 48000), inc);
+    fx::Lfo lfo;
+    float phase = 0.0f;
+    long differing = 0;
+    for (int i = 0; i < 48000 * 60; ++i) {
+      differing += lfo.next(inc) != std::sin(phase);
+      phase += inc;
+      if (phase >= kTwoPi) phase = static_cast<float>(phase - kTwoPi);
+    }
+    CHECK_EQ(differing, 0L);
+  }
+  // Chorus voice 2 (1.1 Hz originally) is derived from the rate.
+  CHECK_EQ(fx::Lfo::increment(0.7f * 11.0f / 7.0f, 48000), fx::Lfo::increment(1.1f, 48000));
+}
+
+// Recirculating state is flushed to zero: no subnormals while the tails die away.
+void test_no_subnormals_in_silence() {
+  for (const std::string& id : kIds) {
+    auto fx = make(id, 48000, 1024);
+    Buffer b = noise(4096, 5, 0.8f);
+    run(*fx, b, 1024);
+    long subnormal = 0;
+    for (int block = 0; block < 30 * 48000 / 1024; ++block) {
+      b.assign(1024 * 2, 0.0f);
+      run(*fx, b, 1024);
+      for (const float v : b) subnormal += std::fpclassify(v) == FP_SUBNORMAL;
+    }
+    CHECK_EQ(subnormal, 0L);
+    for (const float v : b) REQUIRE(v == 0.0f);
   }
 }
 
@@ -604,6 +643,8 @@ int main() {
   test_interface();
   test_builtin_infos();
   test_legacy_equivalence();
+  test_lfo_matches_legacy();
+  test_no_subnormals_in_silence();
   test_impulses();
   test_no_allocations();
   test_param_sweeps();

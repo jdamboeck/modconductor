@@ -47,7 +47,7 @@ class Phaser final : public Effect {
         for (float& z : state_[c]) {
           const float in = out;
           out = -in + z;
-          z = in + out * coeff;
+          z = fx::flush(in + out * coeff);
         }
         s = fx::clip(s * (1.0f - mix) + out * mix + out * feedback * 0.3f);
       }

@@ -46,7 +46,7 @@ class Flanger final : public Effect {
       const float lfo = lfo_.next(increment);
       const float* d = delay_.at(base_ + static_cast<std::size_t>((lfo * 0.5f + 0.5f) * depth * sr));
       const float dl = d[0], dr = d[1];
-      delay_.push(lr[0] + dl * feedback, lr[1] + dr * feedback);
+      delay_.push(fx::flush(lr[0] + dl * feedback), fx::flush(lr[1] + dr * feedback));
       lr[0] = fx::clip(lr[0] * (1.0f - mix) + dl * mix);
       lr[1] = fx::clip(lr[1] * (1.0f - mix) + dr * mix);
     }

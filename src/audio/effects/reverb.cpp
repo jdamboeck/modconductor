@@ -45,7 +45,7 @@ class Reverb final : public Effect {
       }
       wl *= 0.25f;
       wr *= 0.25f;
-      delay_.push(lr[0] + wl * decay, lr[1] + wr * decay);
+      delay_.push(fx::flush(lr[0] + wl * decay), fx::flush(lr[1] + wr * decay));
       lr[0] = fx::clip(lr[0] * (1.0f - mix) + wl * mix);
       lr[1] = fx::clip(lr[1] * (1.0f - mix) + wr * mix);
     }

@@ -38,22 +38,31 @@ inline float clip(float v) noexcept { return std::clamp(v, -1.0f, 1.0f); }
 inline float from_percent(float v) noexcept { return v / 100.0f; }
 inline float from_ms(float v) noexcept { return v / 1000.0f; }
 
+// For values that recirculate: in silence they would decay into subnormals, which
+// are slow to compute with and never reach zero on their own.
+inline float flush(float v) noexcept { return std::fabs(v) < 1e-15f ? 0.0f : v; }
+
 inline std::size_t to_frames(float ms, int sample_rate) noexcept {
   return static_cast<std::size_t>(std::lround(static_cast<double>(ms) * sample_rate / 1000.0));
 }
 
-// Sine LFO, one step per frame.
+// Sine LFO, one step per frame. The increment and the wrap are computed in double
+// and then rounded, as in the original: in float the phase would drift from it
+// after a few seconds.
 struct Lfo {
   float phase = 0.0f;
   float next(float increment) noexcept {
     const float v = std::sin(phase);
     phase += increment;
-    if (phase >= kTwoPi) phase -= kTwoPi;
+    if (phase >= kTwoPiD) phase = static_cast<float>(phase - kTwoPiD);
     return v;
   }
   static float increment(float hz, int sample_rate) noexcept {
-    return kTwoPi * hz / static_cast<float>(sample_rate);
+    return static_cast<float>(kTwoPiD * hz / sample_rate);
   }
+
+ private:
+  static constexpr double kTwoPiD = 2.0 * std::numbers::pi;
 };
 
 // Stereo ring buffer. Per frame: read with at(), then push() once.

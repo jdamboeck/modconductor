@@ -35,7 +35,7 @@ class Echo final : public Effect {
     for (std::size_t i = 0; i < frames; ++i, lr += 2) {
       const float* d = delay_.at(delay);
       const float dl = d[0], dr = d[1];
-      delay_.push(fx::clip(lr[0] + dl * feedback), fx::clip(lr[1] + dr * feedback));
+      delay_.push(fx::flush(fx::clip(lr[0] + dl * feedback)), fx::flush(fx::clip(lr[1] + dr * feedback)));
       lr[0] = fx::clip(lr[0] * (1.0f - mix) + dl * mix);
       lr[1] = fx::clip(lr[1] * (1.0f - mix) + dr * mix);
     }

@@ -36,7 +36,7 @@ class BassBoost final : public Effect {
     for (std::size_t i = 0; i < frames; ++i) {
       for (std::size_t c = 0; c < 2; ++c) {
         float& s = lr[i * 2 + c];
-        low_[c] += alpha * (s - low_[c]);
+        low_[c] = fx::flush(low_[c] + alpha * (s - low_[c]));
         s = fx::clip(low_[c] * gain + s * (1.0f - gain * 0.5f));
       }
     }
