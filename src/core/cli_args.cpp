@@ -17,6 +17,8 @@ CliArgs parse_cli_args(std::span<const std::string_view> args) {
         options_done = true;
       } else if (a == "--no-recursive") {
         out.recursive = false;
+      } else if (a == "--no-mpris") {
+        out.mpris = false;
       } else if (a == "--help" || a == "-h") {
         help = true;
       } else if (a == "--version") {
@@ -74,6 +76,7 @@ std::string cli_usage() {
          "current directory when none are given.\n"
          "\n"
          "  --no-recursive  do not descend into subdirectories\n"
+         "  --no-mpris      do not offer media controls over D-Bus (MPRIS)\n"
          "  --export OUT    render SONG to OUT (.wav, .flac or .mp3) without playing it\n"
          "  --overwrite     with --export: replace OUT instead of writing OUT_2\n"
          "  --version       print the version and exit\n"

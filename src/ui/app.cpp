@@ -3,9 +3,11 @@
 
 #include "ui/app.hpp"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <csignal>
 #include <exception>
 #include <functional>
@@ -29,6 +31,7 @@
 #include "core/search.hpp"
 #include "core/session.hpp"
 #include "core/settings.hpp"
+#include "mpris/mpris_server.hpp"
 #include "ui/cell_grid.hpp"
 #include "ui/frame.hpp"
 #include "ui/frame_model.hpp"
@@ -47,6 +50,116 @@ constexpr auto kTick = 50ms;  // ~20 frames per second
 constexpr auto kPoll = 10ms;  // input latency bound of the main loop
 constexpr const char* kHideEmptyKey = "instruments.hide_empty";
 
+// Position changes beyond these, frame to frame, are jumps rather than playback.
+constexpr double kBackwardJumpS = 0.05;
+constexpr double kForwardJumpS = 0.5;  // on top of the time that passed
+// Further than any song is long: Player::seek_seconds clamps it to the start.
+constexpr double kRewindS = 1e12;
+
+std::int64_t toUs(double seconds) {
+  return std::isfinite(seconds) && seconds > 0 ? static_cast<std::int64_t>(seconds * 1e6) : 0;
+}
+
+}  // namespace
+
+void applyMprisCommand(const MprisCommand& c, MprisPlayer& player, Session& session, Commands& cmd) {
+  using Type = MprisCommand::Type;
+  const auto setPaused = [&](bool on) {
+    if (!player.has_song || player.paused == on) return;
+    cmd.togglePause();
+    player.paused = on;
+  };
+  switch (c.type) {
+    case Type::Next:
+    case Type::Previous:
+      if (session.playlist().size() > 1) {
+        if (const auto id = c.type == Type::Next ? session.next() : session.prev()) cmd.play(*id);
+      }
+      break;
+    case Type::SetPaused: setPaused(c.flag); break;
+    case Type::PlayPause: setPaused(!player.paused); break;
+    case Type::Stop:
+      if (!player.has_song) break;
+      setPaused(true);
+      cmd.seekSeconds(-kRewindS);
+      break;
+    case Type::SeekRel:
+      if (player.has_song) cmd.seekSeconds(static_cast<double>(c.us) / 1e6);
+      break;
+    case Type::SeekAbs:
+      if (!player.has_song || c.generation != player.generation || c.us < 0 || c.us > player.length_us) break;
+      // Commands only seeks relative to the decoder, which runs ahead of the
+      // position heard: rewind first, so the second seek is exact.
+      cmd.seekSeconds(-kRewindS);
+      if (c.us > 0) cmd.seekSeconds(static_cast<double>(c.us) / 1e6);
+      break;
+    case Type::SetLoop:
+      if (player.loop == c.flag) break;
+      cmd.toggleLoop();
+      player.loop = c.flag;
+      break;
+    case Type::SetVolume:
+      if (std::isfinite(c.value)) cmd.setVolume(static_cast<float>(std::clamp(c.value, 0.0, 1.0)));
+      break;
+    case Type::Quit: cmd.quit(); break;
+  }
+}
+
+MprisState MprisStateBuilder::update(const FrameModel& m) {
+  const Snapshot& snap = m.snap;
+  MprisState s;
+  s.has_song = snap.has_song;
+  s.status = !snap.has_song ? MprisStatus::Stopped : snap.paused ? MprisStatus::Paused : MprisStatus::Playing;
+  s.loop_track = m.loop;
+  s.volume = static_cast<double>(m.volume);
+  s.can_go = m.session.playlist().size() > 1;
+  s.generation = snap.song_generation;
+
+  if (snap.song_generation != generation_) {
+    generation_ = snap.song_generation;
+    have_position_ = false;
+  }
+
+  if (snap.has_song) {
+    // The swapped-in song's file: during a load the session is already ahead.
+    const auto id = m.shown ? m.shown : m.session.playing();
+    const Track* t = id ? m.session.track(*id) : nullptr;
+    const auto text = [](const std::string& raw) { return mpris_text(clean_title(sanitize_utf8(raw))); };
+    if (m.song) {
+      s.title = text(m.song->title);
+      s.artist = text(m.song->artist);
+      s.length_us = toUs(m.song->duration_s);
+    }
+    if (t) {
+      if (s.title.empty()) s.title = text(t->title);
+      if (s.artist.empty()) s.artist = text(t->artist);
+      s.url = mpris_file_url(t->path.string());
+    }
+  }
+
+  if (snap.has_song && snap.has_frame) {
+    const double pos = snap.frame.pos_s;
+    if (have_position_) {
+      const double moved = pos - position_s_;
+      const double passed = std::chrono::duration<double>(m.now - at_).count();
+      // The Player counts its seeks into the Frame, so a seek too small to see
+      // in the position is reported with the Frame that carries it.
+      const bool seeked = snap.frame.seeks != seeks_;
+      if (seeked || moved < -kBackwardJumpS || moved > passed + kForwardJumpS) ++seek_serial_;
+    }
+    have_position_ = true;
+    position_s_ = pos;
+    seeks_ = snap.frame.seeks;
+    at_ = m.now;
+    s.position_us = toUs(pos);
+    if (s.length_us > 0) s.position_us = std::min(s.position_us, s.length_us);
+  }
+  s.seek_serial = seek_serial_;
+  return s;
+}
+
+namespace {
+
 class App final : public Commands {
  public:
   App(Player& player, Session& session) : player_(player), session_(session) {
@@ -56,6 +169,7 @@ class App final : public Commands {
   }
 
   void set_quit(std::function<void()> quit) { quit_ = std::move(quit); }
+  void set_mpris(MprisServer* mpris) { mpris_ = mpris; }
   const AppResult& result() const { return result_; }
   UiState& ui() { return model_.ui; }
   const Session& session() const { return session_; }
@@ -85,6 +199,7 @@ class App final : public Commands {
 
   // Frame steps 1-4: one snapshot, song + art, auto-advance, live tracking.
   void tick() {
+    drainMpris();
     poll();
     model_.now = PlayerClock::now();
     model_.snap = player_.snapshot(model_.now);  // exactly one per frame
@@ -101,6 +216,7 @@ class App final : public Commands {
     model_.live = &tracker_;
     model_.volume = player_.volume();
     model_.loop = player_.loop();
+    if (mpris_) mpris_->publish(mpris_state_.update(model_));
     dirty_ = true;
   }
 
@@ -178,6 +294,16 @@ class App final : public Commands {
   }
 
  private:
+  void drainMpris() {
+    if (!mpris_) return;
+    const std::vector<MprisCommand> commands = mpris_->take_commands();
+    if (commands.empty()) return;
+    const auto song = player_.song();
+    MprisPlayer state{song != nullptr, player_.paused(), player_.loop(), player_.song_generation(),
+                      song ? toUs(song->duration_s) : 0};
+    for (const MprisCommand& c : commands) applyMprisCommand(c, state, session_, *this);
+  }
+
   void start(TrackId id) {
     const Track* t = session_.track(id);
     loading_ = id;
@@ -238,13 +364,17 @@ class App final : public Commands {
   std::optional<TrackId> queued_;
   std::size_t failures_ = 0;  // consecutive load failures
 
+  MprisServer* mpris_ = nullptr;
+  MprisStateBuilder mpris_state_;
+
   AppResult result_;
   std::function<void()> quit_;
 };
 
 }  // namespace
 
-AppResult ConductorApp::run(Player& player, Session& session, Settings& settings, TrackId first) {
+AppResult ConductorApp::run(Player& player, Session& session, Settings& settings, TrackId first,
+                            MprisServer* mpris) {
   App app(player, session);
   auto screen = ftxui::ScreenInteractive::Fullscreen();
   screen.TrackMouse(true);
@@ -258,6 +388,7 @@ AppResult ConductorApp::run(Player& player, Session& session, Settings& settings
   app.ui().inst_hide_empty = settings.get(kHideEmptyKey).value_or("0") == "1";
   app.request(first);
   app.tick();
+  app.set_mpris(mpris);  // after the first tick: a Quit needs the loop
 
   {
     ftxui::Loop loop(&screen, component);  // restores the terminal when it goes out of scope

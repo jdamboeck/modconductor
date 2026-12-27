@@ -35,6 +35,7 @@ target_include_directories(modconductor_ui PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(modconductor_ui
     PUBLIC
         modconductor_core
+        modconductor_mpris
         ftxui::screen
         ftxui::dom
         ftxui::component

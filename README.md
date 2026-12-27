@@ -16,7 +16,7 @@ are filled in M2-M5. See the milestones and the pinned "Roadmap" issue for progr
 ## Run
 
 ```sh
-modconductor [--no-recursive] [FILE|DIR]...
+modconductor [--no-recursive] [--no-mpris] [FILE|DIR]...
 modconductor --export OUT [--overwrite] SONG
 modconductor --help | --version
 ```
@@ -48,18 +48,27 @@ Global keys of the Conductor (the focused panel adds its own, shown in the botto
 
 Click an order on the seek bar to jump to it, or drag along it to seek.
 
+### Media controls (MPRIS)
+
+On Linux, a build with libsystemd shows each running instance on the D-Bus session bus as
+`org.mpris.MediaPlayer2.modconductor.instance<pid>`, so media keys, `playerctl` and desktop
+media widgets can see the title, artist, length and position, pause, skip, seek, set the volume
+and the loop mode, and quit it. `--no-mpris` turns this off for one run. Without a session bus
+the player runs as usual.
+
 Exit codes: 0 on a normal quit, 1 when no modules are found, the audio output cannot be
 opened, no track can be loaded or an export fails, 2 for invalid options.
 
 ## Dependencies
 
 Required: libopenmpt, PortAudio, libxmp, a C++20 compiler and CMake 3.18+.
-Optional (audio export): libFLAC, LAME. FTXUI is fetched by CMake at a pinned tag.
+Optional: libFLAC and LAME (audio export), libsystemd (MPRIS media controls; CMake option
+`MODCONDUCTOR_MPRIS`, `AUTO` by default, `ON` requires it, `OFF` builds without it). FTXUI is fetched by CMake at a pinned tag.
 
 Debian / Ubuntu:
 
 ```sh
-sudo apt install cmake g++ pkg-config libopenmpt-dev portaudio19-dev libxmp-dev libflac-dev libmp3lame-dev
+sudo apt install cmake g++ pkg-config libopenmpt-dev portaudio19-dev libxmp-dev libflac-dev libmp3lame-dev libsystemd-dev
 ```
 
 ## Build and test
