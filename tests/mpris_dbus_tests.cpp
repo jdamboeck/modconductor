@@ -1,8 +1,11 @@
 // MprisServer on a private dbus-daemon, driven with sd-bus client calls. The
 // commands it queues are applied to a fake Commands the way App::tick does it.
+// The last tests run ConductorApp itself on a pseudo-terminal, with a silent
+// audio output and generated modules.
 // Skipped (77) when dbus-daemon is missing or MPRIS is compiled out.
 
 #include "support/check.hpp"
+#include "support/make_module.hpp"
 #include "support/song.hpp"
 
 #ifndef MODCONDUCTOR_HAVE_MPRIS
@@ -17,12 +20,16 @@ int main() { check::skip("built without MPRIS"); }
 #include <cstdlib>
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
 #include <thread>
 #include <vector>
 
+#include <fcntl.h>
+#include <pty.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <sys/wait.h>
@@ -30,6 +37,11 @@ int main() { check::skip("built without MPRIS"); }
 
 #include <systemd/sd-bus.h>
 
+#include "core/audio_output.hpp"
+#include "core/library.hpp"
+#include "core/player.hpp"
+#include "core/session.hpp"
+#include "core/settings.hpp"
 #include "mpris/mpris_server.hpp"
 #include "mpris_fakes.hpp"
 #include "ui/app.hpp"
@@ -428,6 +440,128 @@ void test_frozen_bus(pid_t daemon) {
   ::kill(daemon, SIGCONT);
 }
 
+// What main.cpp does after the scan, without an audio device. `use_mpris` false
+// is --no-mpris: the app gets no server.
+int run_app(const std::filesystem::path& dir, bool use_mpris) {
+  ::setenv("XDG_CONFIG_HOME", (dir / "config").c_str(), 1);
+  ::setenv("TERM", "xterm", 1);
+  const std::vector<std::filesystem::path> inputs{dir / "music"};
+  ScanResult scan = scan_library(inputs);
+  if (scan.tracks.empty()) return 2;
+  Settings settings = Settings::load();
+  Session session(std::move(scan.tracks), settings.favorites());
+  Player player(std::make_unique<NullAudioOutput>());
+  MprisServer mpris;
+  if (use_mpris) mpris.start();
+  const ui::AppResult result = ui::ConductorApp::run(player, session, settings, session.playlist().front(),
+                                                     use_mpris ? &mpris : nullptr);
+  mpris.stop();
+  player.swap(nullptr);
+  return result.exit_code;
+}
+
+// run_app in a child process on its own pseudo-terminal. Call only while this
+// process has no other threads.
+class AppProcess {
+ public:
+  AppProcess(const std::filesystem::path& dir, bool use_mpris) {
+    winsize ws{};
+    ws.ws_col = 120;
+    ws.ws_row = 30;
+    std::fflush(nullptr);
+    pid_ = ::forkpty(&fd_, nullptr, nullptr, &ws);
+    REQUIRE(pid_ >= 0);
+    if (pid_ == 0) ::_exit(run_app(dir, use_mpris));
+    REQUIRE(::fcntl(fd_, F_SETFL, O_NONBLOCK) == 0);
+  }
+  ~AppProcess() {
+    if (pid_ > 0) {
+      ::kill(pid_, SIGKILL);
+      ::waitpid(pid_, nullptr, 0);
+    }
+    if (fd_ >= 0) ::close(fd_);
+  }
+
+  std::string name() const { return "org.mpris.MediaPlayer2.modconductor.instance" + std::to_string(pid_); }
+
+  // Reads what the app drew (so it never blocks on a full terminal) until
+  // `done` or ten seconds.
+  template <typename F>
+  bool wait(F done) {
+    const auto end = std::chrono::steady_clock::now() + 10s;
+    while (!done()) {
+      if (std::chrono::steady_clock::now() > end) return false;
+      drain();
+      std::this_thread::sleep_for(10ms);
+    }
+    return true;
+  }
+  bool drawn() const { return drawn_ > 1000; }  // the first full frame is out
+
+  // The exit status, or -1 if the app did not end normally.
+  int exit_code() {
+    int status = 0;
+    if (!wait([&] { return ::waitpid(pid_, &status, WNOHANG) == pid_; })) return -1;
+    pid_ = -1;
+    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+  }
+  void press(char key) { CHECK(::write(fd_, &key, 1) == 1); }
+
+ private:
+  void drain() {
+    char buf[4096];
+    for (ssize_t n; (n = ::read(fd_, buf, sizeof buf)) > 0;) drawn_ += static_cast<std::size_t>(n);
+  }
+
+  pid_t pid_ = -1;
+  int fd_ = -1;
+  std::size_t drawn_ = 0;
+};
+
+void write_modules(const std::filesystem::path& dir) {
+  std::filesystem::create_directories(dir);
+  test::ModuleSpec spec;
+  spec.title = "app test";
+  spec.orders = {0};
+  test::write_file(dir / "a.mod", test::make_module(spec));
+  test::write_file(dir / "b.mod", test::make_module(spec));
+}
+
+// The app's side of the glue: each tick publishes the state and drains the
+// server's queue.
+void test_app_on_bus(const std::filesystem::path& dir) {
+  AppProcess app(dir, true);
+  Client client;
+  client.name = app.name();
+  REQUIRE(app.wait([&] { return client.owns(); }));
+  CHECK(app.wait([&] { return client.str("PlaybackStatus") == "Playing"; }));
+  CHECK(client.call("Pause").empty());
+  CHECK(app.wait([&] { return client.str("PlaybackStatus") == "Paused"; }));
+  CHECK(client.call(kRoot, "Quit", "").empty());
+  CHECK_EQ(app.exit_code(), 0);
+}
+
+// Without a bus, and with --no-mpris, the app runs and quits by key as usual.
+void test_app_without_mpris(const std::filesystem::path& dir, const std::string& address) {
+  {
+    AppProcess app(dir, false);  // a working bus, but no server
+    Client client;
+    client.name = app.name();
+    CHECK(app.wait([&] { return app.drawn(); }));
+    CHECK(!client.owns());
+    app.press('q');
+    CHECK_EQ(app.exit_code(), 0);
+  }
+  ::setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent/modconductor-test-bus", 1);
+  {
+    AppProcess app(dir, true);
+    CHECK(app.wait([&] { return app.drawn(); }));
+    app.press('q');
+    CHECK_EQ(app.exit_code(), 0);
+  }
+  ::setenv("DBUS_SESSION_BUS_ADDRESS", address.c_str(), 1);
+}
+
 }  // namespace
 
 int main() {
@@ -441,6 +575,10 @@ int main() {
   test_without_bus(bus.address());
   test_silent_bus(bus.dir(), bus.address());
   test_frozen_bus(bus.pid());
+  const std::filesystem::path dir = bus.dir();
+  write_modules(dir / "music");
+  test_app_on_bus(dir);
+  test_app_without_mpris(dir, bus.address());
   return check::report();
 }
 
