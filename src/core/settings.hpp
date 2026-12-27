@@ -57,6 +57,8 @@ class Settings {
   std::optional<std::string> get(std::string_view key) const;
   void set(std::string_view key, std::string_view value);
   const std::map<std::string, std::string, std::less<>>& values() const { return values_; }
+  // The "effect.<id>" keys (full key -> implementation), for EffectRegistry.
+  std::map<std::string, std::string> effect_impls() const;
 
   const std::vector<std::filesystem::path>& favorites() const { return favorites_; }
   void set_favorites(std::vector<std::filesystem::path> paths);

@@ -180,3 +180,7 @@ modconductor_add_test(palette_tests SOURCES palette_tests.cpp LIBS modconductor_
 target_compile_definitions(chrome_tests PRIVATE
     MODCONDUCTOR_SNAPSHOT_DIR="${PROJECT_SOURCE_DIR}/docs/design/snapshots")
 # --- end 6.1 ----------------------------------------------------------------
+
+# --- Stage E1 7.1: effect API, registry, chain, built-in effects ---------------
+modconductor_add_test(effects_tests SOURCES effects_tests.cpp LIBS modconductor_audio)
+# --- end 7.1 ----------------------------------------------------------------

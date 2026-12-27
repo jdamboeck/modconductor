@@ -189,9 +189,10 @@ class Effect {               // plain floats only → a C-ABI wrapper is possibl
  public: virtual ~Effect();
   virtual const EffectInfo& info() const = 0;
   virtual void prepare(int sample_rate, int max_frames) = 0;
-  virtual void reset() = 0;
-  virtual void set_param(int idx, float v) noexcept = 0;   // UI thread; base-class atomics, read once per block
-  virtual void process(float* interleaved_lr, std::size_t frames) = 0;
+  virtual void reset() noexcept = 0;
+  void set_param(int idx, float v) noexcept;   // any thread; not virtual: base-class atomics, clamped to [min, max]
+  float param(int idx) const noexcept;         // process() reads each parameter once per block
+  virtual void process(float* interleaved_lr, std::size_t frames) noexcept = 0;
 };
 class EffectRegistry { add(id, impl, factory); create(id) → impl chosen by settings "effect.<id>=<impl>" };
 ```
