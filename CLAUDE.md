@@ -14,7 +14,8 @@ Forked from Master290/cli-modplayer (MIT); the legacy UIs have been removed.
 - GitHub issues and milestones on jdamboeck/modconductor; the pinned "Roadmap" issue maps them.
 - Layout (since #1): `src/core` → `modconductor_core` (no FTXUI), `src/audio` →
   `modconductor_audio` (effects DSP, WAV/FLAC/MP3 writers), `src/ui` → `modconductor_ui` (FTXUI),
-  `src/main.cpp` → `modconductor` (placeholder until 0.8), `tests/`, `cmake/`. Headers sit next to
+  `src/mpris` → `modconductor_mpris` (optional, sd-bus; a no-op stub without libsystemd),
+  `src/main.cpp` → `modconductor`, `tests/`, `cmake/`. Headers sit next to
   their sources; the include root is `src/` (`#include "core/player.hpp"`). The M0 core files exist
   as stubs that their issues fill in.
 
@@ -25,7 +26,8 @@ cmake --build build -j
 ctest --test-dir build --output-on-failure
 ```
 - Dependencies: libopenmpt, portaudio-2.0, libxmp (required; Debian/Ubuntu `libopenmpt-dev
-  portaudio19-dev libxmp-dev`); libFLAC, LAME (optional, export). FTXUI is fetched by CMake at
+  portaudio19-dev libxmp-dev`); libFLAC, LAME (optional, export); libsystemd (optional, MPRIS,
+  `libsystemd-dev`, option `MODCONDUCTOR_MPRIS=AUTO|ON|OFF`). FTXUI is fetched by CMake at
   the exact tag `v6.1.9`.
 - Register tests in `tests/CMakeLists.txt` with
   `modconductor_add_test(<name> SOURCES ... [LIBS ...] [NEEDS_SONG])`. Exit code 77 means
