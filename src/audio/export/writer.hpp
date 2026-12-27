@@ -7,7 +7,10 @@
 //
 // A writer writes to "<target>.part" and renames it to <target> only after
 // finish() succeeds; abort() (also run by the destructor) removes the .part, so
-// a failed or cancelled export leaves nothing behind.
+// a failed or cancelled export leaves nothing behind. The part file is created
+// exclusively: if "<target>.part" exists (another export to the same target, or
+// someone's file), "<target>.<pid>[.<n>].part" is used and the other file is
+// left alone.
 
 #include <cstddef>
 #include <cstdint>
@@ -80,7 +83,7 @@ class PartFileWriter : public Writer {
   std::uint64_t bytes_written() const noexcept final { return bytes_; }
 
  protected:
-  // Creates `part` and calls mark_created() as soon as the file exists.
+  // `part` already exists, empty and owned by this writer; opens it.
   virtual bool open_part(const std::filesystem::path& part, const WriterParams& params, std::string& err) = 0;
   // At most kExportBlockFrames frames.
   virtual bool write_block(const float* lr, std::size_t frames, std::string& err) = 0;
@@ -89,10 +92,12 @@ class PartFileWriter : public Writer {
   // Releases the encoder and closes the file; safe to call repeatedly.
   virtual void close_part() noexcept = 0;
 
-  void mark_created() { created_ = true; }
   std::uint64_t bytes_ = 0;
 
  private:
+  // Creates a new, empty part file for target_ and sets part_.
+  bool reserve_part(std::string& err);
+
   std::filesystem::path target_, part_;
   bool open_ = false;
   bool created_ = false;

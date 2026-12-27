@@ -36,13 +36,18 @@ class FlacWriter final : public PartFileWriter {
       }
       return false;
     }
-    mark_created();
     return true;
   }
 
   std::string failure(const char* what) const {
     const auto state = FLAC__stream_encoder_get_state(encoder_);
-    if (state == FLAC__STREAM_ENCODER_IO_ERROR) return detail::errno_message(what);
+    // A failed write inside libFLAC's file callback gives CLIENT_ERROR, not
+    // IO_ERROR. errno is cleared before every libFLAC call.
+    const bool os_error = state == FLAC__STREAM_ENCODER_IO_ERROR ||
+                          ((state == FLAC__STREAM_ENCODER_CLIENT_ERROR ||
+                            state == FLAC__STREAM_ENCODER_FRAMING_ERROR) &&
+                           errno != 0);
+    if (os_error) return detail::errno_message(what);
     return std::string(what) + ": " + FLAC__StreamEncoderStateString[state];
   }
 

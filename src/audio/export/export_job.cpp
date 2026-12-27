@@ -204,8 +204,9 @@ std::shared_ptr<ExportStatus> ExportQueue::enqueue(ExportRequest request) {
       queue_length_ = 0;
       state_.store(QueueState::Running, std::memory_order_release);
     }
-    pending_.push_back(std::make_unique<ExportJob>(std::move(request), status));
-    ++queue_length_;
+    auto job = std::make_unique<ExportJob>(std::move(request), status);
+    job->set_position(++queue_length_);
+    pending_.push_back(std::move(job));
   }
   cv_.notify_all();
   return status;
@@ -293,7 +294,7 @@ void ExportQueue::work(std::stop_token stop) {
   while (cv_.wait(lock, stop, [this] { return !pending_.empty(); })) {
     current_ = std::move(pending_.front());
     pending_.pop_front();
-    job_index_ = queue_length_ - static_cast<std::uint32_t>(pending_.size());
+    job_index_ = current_->position();
     state_.store(QueueState::Running, std::memory_order_release);
     ExportJob& job = *current_;  // only this thread resets current_
     lock.unlock();

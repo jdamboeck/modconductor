@@ -45,7 +45,6 @@ class Mp3Writer final : public PartFileWriter {
       err = detail::errno_message("cannot create output file");
       return false;
     }
-    mark_created();
     return true;
   }
 

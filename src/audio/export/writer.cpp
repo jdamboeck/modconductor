@@ -6,6 +6,8 @@
 #include <cmath>
 #include <system_error>
 
+#include <unistd.h>
+
 namespace modconductor {
 
 bool format_available(ExportFormat format) {
@@ -76,14 +78,32 @@ bool PartFileWriter::open(const std::filesystem::path& target, const WriterParam
     return false;
   }
   target_ = target;
-  part_ = target;
-  part_ += ".part";
+  if (!reserve_part(err)) return false;
   if (!open_part(part_, params, err)) {
     abort();
     return false;
   }
   open_ = true;
   return true;
+}
+
+bool PartFileWriter::reserve_part(std::string& err) {
+  const std::string pid = std::to_string(getpid());
+  for (int attempt = 0; attempt < 100; ++attempt) {
+    part_ = target_;
+    if (attempt > 0) part_ += "." + pid;
+    if (attempt > 1) part_ += "." + std::to_string(attempt);
+    part_ += ".part";
+    errno = 0;
+    if (std::FILE* f = std::fopen(part_.c_str(), "wbx")) {  // x: O_EXCL
+      std::fclose(f);
+      created_ = true;
+      return true;
+    }
+    if (errno != EEXIST) break;
+  }
+  err = detail::errno_message("cannot create output file");
+  return false;
 }
 
 bool PartFileWriter::write(const float* lr, std::size_t frames, std::string& err) {

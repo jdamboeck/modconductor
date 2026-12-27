@@ -4,8 +4,10 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
+#include <csignal>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -13,9 +15,11 @@
 #include <memory>
 #include <random>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <vector>
 
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -87,6 +91,12 @@ std::string encode(ExportFormat format, const fs::path& path, const std::vector<
   return slurp(path);
 }
 
+bool no_part_files(const fs::path& dir) {
+  for (const auto& e : fs::directory_iterator(dir))
+    if (e.path().extension() == ".part") return false;
+  return true;
+}
+
 void test_helpers() {
   CHECK(format_from_path("a/b.WAV") == ExportFormat::Wav);
   CHECK(format_from_path("b.Flac") == ExportFormat::Flac);
@@ -156,6 +166,77 @@ void test_abort(const fs::path& dir) {
     CHECK(!w->open(dir / "no_such_dir" / "x", WriterParams{}, err));
     CHECK(!err.empty());
   }
+}
+
+// Lowers the file size limit, so real writes fail with EFBIG.
+class FileSizeLimit {
+ public:
+  explicit FileSizeLimit(rlim_t bytes) {
+    old_handler_ = std::signal(SIGXFSZ, SIG_IGN);
+    REQUIRE(getrlimit(RLIMIT_FSIZE, &old_) == 0);
+    const rlimit low{bytes, old_.rlim_max};
+    REQUIRE(setrlimit(RLIMIT_FSIZE, &low) == 0);
+  }
+  ~FileSizeLimit() {
+    setrlimit(RLIMIT_FSIZE, &old_);
+    std::signal(SIGXFSZ, old_handler_);
+  }
+
+ private:
+  rlimit old_{};
+  void (*old_handler_)(int) = SIG_DFL;
+};
+
+void test_os_error_text(const fs::path& dir) {
+  std::mt19937 rng(1);
+  std::uniform_real_distribution<float> noise(-0.9f, 0.9f);
+  std::vector<float> signal(200000 * 2);
+  for (float& v : signal) v = noise(rng);
+  const std::string reason = std::generic_category().message(EFBIG);
+  for (const ExportFormat f : {ExportFormat::Wav, ExportFormat::Flac, ExportFormat::Mp3}) {
+    if (!format_available(f)) continue;
+    const fs::path target = dir / ("limit" + std::string(extension(f)));
+    std::string err;
+    {
+      const FileSizeLimit limit(20000);
+      auto w = make_writer(f);
+      REQUIRE(w->open(target, WriterParams{}, err));
+      CHECK(!(w->write(signal.data(), signal.size() / 2, err) && w->finish(err)));
+    }
+    CHECK_EQ(err, "write failed: " + reason);
+    CHECK(!fs::exists(target));
+  }
+  CHECK(no_part_files(dir));
+}
+
+// An existing part file (another export, or anyone's file) is left alone.
+void test_part_collision(const fs::path& dir) {
+  const std::vector<float> a = test_signal(10000), b = test_signal(30000);
+  for (const ExportFormat f : {ExportFormat::Wav, ExportFormat::Flac, ExportFormat::Mp3}) {
+    if (!format_available(f)) continue;
+    const std::string ext(extension(f));
+    const std::string want = encode(f, dir / ("alone" + ext), a, false);
+    const fs::path target = dir / ("same" + ext);
+    const fs::path other = fs::path(target) += ".part";
+    spit(other, "someone else's");
+    std::string err;
+    auto first = make_writer(f);
+    auto second = make_writer(f);
+    REQUIRE(first->open(target, WriterParams{}, err));
+    REQUIRE(second->open(target, WriterParams{}, err));
+    CHECK(first->part_path() != other);
+    CHECK(second->part_path() != other);
+    CHECK(first->part_path() != second->part_path());
+    REQUIRE(first->write(a.data(), a.size() / 2, err));
+    REQUIRE(second->write(b.data(), b.size() / 2, err));
+    REQUIRE(first->finish(err));
+    CHECK(slurp(target) == want);
+    second->abort();
+    CHECK(slurp(target) == want);
+    CHECK_EQ(slurp(other), std::string("someone else's"));
+    fs::remove(other);
+  }
+  CHECK(no_part_files(dir));
 }
 
 #ifdef HAVE_FLAC
@@ -301,12 +382,6 @@ void await_idle(const ExportQueue& q) {
   await([&] { return q.state() == QueueState::Idle; });
 }
 
-bool no_part_files(const fs::path& dir) {
-  for (const auto& e : fs::directory_iterator(dir))
-    if (e.path().extension() == ".part") return false;
-  return true;
-}
-
 // Holds every source at its first block until release() is called.
 struct Gate {
   std::atomic<bool> open{false};
@@ -449,6 +524,30 @@ void test_order_and_cancel(const fs::path& dir, const fs::path& mod) {
     CHECK(fs::exists(dir / "b.wav") && fs::exists(dir / "d.wav"));
     await_idle(q);
     CHECK_EQ(q.job_index(), 4u);
+  }
+  {  // a cancelled later job does not move the positions of the others
+    auto gate = std::make_shared<Gate>();
+    std::atomic<std::uint32_t> index_at_build[4] = {};
+    std::atomic<int> builds{0};
+    ExportQueue* queue = nullptr;
+    ExportQueue q([&](std::shared_ptr<const Bytes> b, const ExportRequest&) -> std::unique_ptr<RenderSource> {
+      index_at_build[builds++] = queue->job_index();
+      return std::make_unique<GatedSource>(std::move(b), gate);
+    });
+    queue = &q;
+    const auto a = q.enqueue(request(mod, dir / "i.wav"));
+    const auto b = q.enqueue(request(mod, dir / "j.wav"));
+    const auto c = q.enqueue(request(mod, dir / "k.wav"));
+    const auto d = q.enqueue(request(mod, dir / "l.wav"));
+    await([&] { return gate->started == 1; });
+    q.cancel(c);
+    gate->open = true;
+    CHECK(finished(d) == ExportState::Done);
+    CHECK(finished(a) == ExportState::Done && finished(b) == ExportState::Done);
+    CHECK_EQ(builds.load(), 3);
+    CHECK_EQ(index_at_build[0].load(), 1u);
+    CHECK_EQ(index_at_build[1].load(), 2u);
+    CHECK_EQ(index_at_build[2].load(), 4u);
   }
   {  // cancel_all stops the queue, which stays usable
     auto gate = std::make_shared<Gate>();
@@ -642,6 +741,30 @@ int run(const std::string& exe, std::vector<std::string> args, const fs::path& c
   return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
 
+// Under nohup (SIGHUP and SIGINT ignored on entry) the export is not cancelled.
+void test_cli_ignored_signals(const std::string& exe, const fs::path& dir) {
+  const fs::path cwd = dir / "nohup";
+  fs::create_directory(cwd);
+  test::write_file(cwd / "long.mod", test_module(128));
+  const pid_t pid = fork();
+  REQUIRE(pid >= 0);
+  if (pid == 0) {
+    std::signal(SIGHUP, SIG_IGN);
+    std::signal(SIGINT, SIG_IGN);
+    if (chdir(cwd.c_str()) != 0) _exit(127);
+    execl(exe.c_str(), exe.c_str(), "--export", "out.wav", "long.mod", static_cast<char*>(nullptr));
+    _exit(127);
+  }
+  await([&] { return fs::exists(cwd / "out.wav.part") || fs::exists(cwd / "out.wav"); });
+  CHECK(!fs::exists(cwd / "out.wav"));  // still rendering when the signals arrive
+  kill(pid, SIGHUP);
+  kill(pid, SIGINT);
+  int status = 0;
+  REQUIRE(waitpid(pid, &status, 0) == pid);
+  CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+  CHECK(fs::exists(cwd / "out.wav"));
+}
+
 void test_cli(const std::string& exe, const fs::path& dir, const Bytes& bytes) {
   const fs::path cwd = dir / "cli";
   fs::create_directory(cwd);
@@ -683,6 +806,8 @@ int main(int argc, char** argv) {
   test_helpers();
   test_wav(dir);
   test_abort(dir);
+  test_os_error_text(dir);
+  test_part_collision(dir);
   test_flac(dir);
   test_mp3(dir);
   test_dry_job(dir, mod, bytes);
@@ -691,6 +816,7 @@ int main(int argc, char** argv) {
   test_overwrite(dir, mod);
   test_write_failure(dir, mod);
   test_cli(argv[1], dir, bytes);
+  test_cli_ignored_signals(argv[1], dir);
 
   std::error_code ec;
   fs::remove_all(dir, ec);

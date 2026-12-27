@@ -30,7 +30,6 @@ class WavWriter final : public PartFileWriter {
       err = detail::errno_message("cannot create output file");
       return false;
     }
-    mark_created();
     data_bytes_ = 0;
     rate_ = static_cast<std::uint32_t>(params.sample_rate);
     return write_header(err);

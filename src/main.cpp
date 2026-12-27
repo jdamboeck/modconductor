@@ -8,7 +8,9 @@
 // --export branches off before the scan: one file is rendered through an
 // ExportQueue, with no PortAudio, terminal UI or settings.
 
+#include <array>
 #include <chrono>
+#include <csignal>
 #include <cstdint>
 #include <cstdio>
 #include <exception>
@@ -91,6 +93,28 @@ int export_error(const std::string& message) {
   return 1;
 }
 
+// Signals that were ignored on entry (nohup, a background shell job). The
+// export must keep ignoring them rather than be cancelled by them.
+class IgnoredSignals {
+ public:
+  IgnoredSignals() {
+    for (std::size_t i = 0; i < kSignals.size(); ++i) {
+      struct sigaction current {};
+      ignored_[i] = sigaction(kSignals[i], nullptr, &current) == 0 && current.sa_handler == SIG_IGN;
+    }
+  }
+  // Call after installing handlers.
+  void reapply() const {
+    for (std::size_t i = 0; i < kSignals.size(); ++i) {
+      if (ignored_[i]) std::signal(kSignals[i], SIG_IGN);
+    }
+  }
+
+ private:
+  static constexpr std::array<int, 4> kSignals{SIGINT, SIGHUP, SIGTERM, SIGQUIT};
+  std::array<bool, kSignals.size()> ignored_{};
+};
+
 int run_export(const CliArgs& args) {
   const fs::path& input = args.inputs.front();
   const auto format = format_from_path(args.export_output);
@@ -108,8 +132,10 @@ int run_export(const CliArgs& args) {
   request.format = *format;
   request.overwrite = args.overwrite ? OverwritePolicy::Overwrite : OverwritePolicy::KeepBoth;
 
+  const IgnoredSignals ignored;
   ScopedSigintCancel sigint;
   QuitSignals signals;  // SIGHUP/SIGTERM/SIGQUIT also remove the partial file
+  ignored.reapply();
   const bool tty = isatty(STDERR_FILENO) != 0;
   const std::size_t name_cols = stderr_columns() > 40 ? (stderr_columns() - 22) / 2 : 9;
 

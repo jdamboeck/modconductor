@@ -105,6 +105,9 @@ class ExportJob {
 
   ExportRequest& request() { return request_; }
   const std::shared_ptr<ExportStatus>& status() const { return status_; }
+  // 1-based place in the queue, fixed when the queue accepts the job.
+  std::uint32_t position() const { return position_; }
+  void set_position(std::uint32_t position) { position_ = position; }
 
  private:
   Result attempt(const RenderSourceFactory& sources, const WriterFactory& writers,
@@ -114,6 +117,7 @@ class ExportJob {
 
   ExportRequest request_;
   std::shared_ptr<ExportStatus> status_;
+  std::uint32_t position_ = 0;
 };
 
 enum class QueueState { Idle, Running, NeedsDecision, Paused };
@@ -140,7 +144,7 @@ class ExportQueue {
 
   QueueState state() const { return state_.load(std::memory_order_acquire); }
   // 1-based position of the current job and the number of jobs, both counted
-  // since the queue was last idle.
+  // since the queue was last idle. A cancelled job keeps its place in both.
   std::uint32_t job_index() const { return job_index_.load(std::memory_order_relaxed); }
   std::uint32_t queue_length() const { return queue_length_.load(std::memory_order_relaxed); }
 
