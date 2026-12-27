@@ -200,3 +200,14 @@ if(MODCONDUCTOR_BUILD_BENCH)
         modconductor_test_support PkgConfig::OPENMPT modconductor_warnings)
 endif()
 # --- end 8.0 ----------------------------------------------------------------
+
+# --- M13 (#79): MPRIS --------------------------------------------------------
+modconductor_add_test(mpris_state_tests SOURCES mpris_state_tests.cpp LIBS modconductor_ui)
+# Runs the server on a private dbus-daemon; skipped without one or without MPRIS.
+modconductor_add_test(mpris_dbus_tests SOURCES mpris_dbus_tests.cpp LIBS modconductor_ui)
+if(MODCONDUCTOR_MPRIS_ENABLED)
+    target_link_libraries(mpris_dbus_tests PRIVATE PkgConfig::SYSTEMD)
+endif()
+set_tests_properties(mpris_dbus_tests PROPERTIES TIMEOUT 60)
+modconductor_add_cli_smoke(cli_smoke_no_mpris EMPTY_DIR CODE 1 REGEX "no modules found" ARGS --no-mpris)
+# --- end #79 ----------------------------------------------------------------

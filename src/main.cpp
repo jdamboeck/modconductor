@@ -1,5 +1,5 @@
 // modconductor entry point: arguments -> library scan -> Settings -> Session
-// -> Player -> ConductorApp::run.
+// -> Player -> ConductorApp::run, with the MPRIS server around it.
 //
 // Order matters: the scan runs before audio or the terminal is opened, so its
 // stderr progress line is visible and "no modules found" never touches
@@ -35,6 +35,7 @@
 #include "core/quit_signals.hpp"
 #include "core/session.hpp"
 #include "core/settings.hpp"
+#include "mpris/mpris_server.hpp"
 #include "ui/app.hpp"
 
 #ifndef MODCONDUCTOR_VERSION
@@ -242,7 +243,11 @@ int main(int argc, char** argv) {
 
   // 7. + 8. Start the first track and run the Conductor. It saves the volume
   // and favourites through Settings when it quits.
-  const ui::AppResult result = ui::ConductorApp::run(*player, session, settings, *first);
+  MprisServer mpris;
+  if (args.mpris) mpris.start();
+  const ui::AppResult result =
+      ui::ConductorApp::run(*player, session, settings, *first, args.mpris ? &mpris : nullptr);
+  mpris.stop();  // after the settings are saved
 
   // 9. Shut down: free the song on this thread, then stop the audio thread,
   // close the stream and terminate PortAudio.
@@ -251,5 +256,6 @@ int main(int argc, char** argv) {
   player.reset();
 
   if (!result.error.empty()) std::fprintf(stderr, "%s\n", result.error.c_str());
+  if (const std::string e = mpris.error(); !e.empty()) std::fprintf(stderr, "modconductor: %s\n", e.c_str());
   return result.exit_code;
 }

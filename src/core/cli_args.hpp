@@ -3,7 +3,7 @@
 // Command-line parsing for the modconductor executable. Pure: no I/O, no
 // process exit, so cli_tests can cover it.
 //
-//   modconductor [--no-recursive] [FILE|DIR]...
+//   modconductor [--no-recursive] [--no-mpris] [FILE|DIR]...
 //   modconductor --export OUT [--overwrite] SONG
 //   modconductor --help | -h
 //   modconductor --version
@@ -25,6 +25,7 @@ enum class CliAction { Run, Export, Help, Version, Error };
 struct CliArgs {
   CliAction action = CliAction::Run;
   bool recursive = true;
+  bool mpris = true;  // --no-mpris clears it
   // The inputs in argument order. With no inputs this holds "." (the current
   // directory), so inputs is never empty for CliAction::Run.
   std::vector<std::filesystem::path> inputs;

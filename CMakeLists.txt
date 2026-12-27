@@ -66,6 +66,27 @@ else()
     message(STATUS "MP3 export: disabled (LAME not found)")
 endif()
 
+# --- Optional dependency (MPRIS) -------------------------------------------
+set(MODCONDUCTOR_MPRIS AUTO CACHE STRING "MPRIS support over sd-bus (libsystemd): AUTO, ON or OFF")
+set_property(CACHE MODCONDUCTOR_MPRIS PROPERTY STRINGS AUTO ON OFF)
+string(TOUPPER "${MODCONDUCTOR_MPRIS}" _mpris)
+set(MODCONDUCTOR_MPRIS_ENABLED FALSE)
+if(_mpris STREQUAL "AUTO" OR MODCONDUCTOR_MPRIS)
+    pkg_check_modules(SYSTEMD IMPORTED_TARGET libsystemd)
+    if(SYSTEMD_FOUND)
+        set(MODCONDUCTOR_MPRIS_ENABLED TRUE)
+    elseif(NOT _mpris STREQUAL "AUTO")
+        message(FATAL_ERROR "MODCONDUCTOR_MPRIS is ON but libsystemd was not found (pkg-config "
+                            "module 'libsystemd'). Install it, e.g. 'sudo apt install libsystemd-dev', "
+                            "or configure with -DMODCONDUCTOR_MPRIS=OFF.")
+    endif()
+endif()
+if(MODCONDUCTOR_MPRIS_ENABLED)
+    message(STATUS "MPRIS: enabled")
+else()
+    message(STATUS "MPRIS: disabled")
+endif()
+
 # --- FTXUI (terminal I/O only; linked by modconductor_ui and the app) -------
 include(FetchContent)
 set(FTXUI_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
@@ -83,6 +104,7 @@ FetchContent_MakeAvailable(ftxui)
 # --- Libraries and executable ----------------------------------------------
 add_subdirectory(src/core)
 add_subdirectory(src/audio)
+add_subdirectory(src/mpris)
 add_subdirectory(src/ui)
 
 add_executable(modconductor src/main.cpp)
@@ -91,6 +113,7 @@ target_compile_definitions(modconductor PRIVATE
 target_link_libraries(modconductor PRIVATE
     modconductor_ui
     modconductor_audio
+    modconductor_mpris
     modconductor_core
     ftxui::screen
     ftxui::dom
