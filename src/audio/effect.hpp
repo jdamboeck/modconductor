@@ -9,10 +9,6 @@
 //
 // Only plain floats and ints cross the interface and parameters are addressed by
 // index, so a C-ABI wrapper can be added later.
-//
-// Differs from the interface block in docs/plan/modconductor.md: set_param() is
-// not virtual, param() reads the value back, and reset() and process() are
-// noexcept.
 
 #include <algorithm>
 #include <atomic>
